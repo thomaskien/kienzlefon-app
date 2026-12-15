@@ -3,6 +3,7 @@
 #
 # Version 1.0 (2026-09-29)
 # Changelog:
+# - App 3.9.2: Transaktion der Modulschnittstelle 1 nutzen und pausierte Timer erhalten.
 # - 24.11.2026: Fehlende Rufnummern-Units bei App-Updates nachrüsten und den Timer aktivieren.
 # - 19.11.2026: Beim Aufruf aus dem Modul die mitgelieferte Paketquelle verwenden.
 # - 19.11.2026: Vorhandene Abrufkanäle mit Audio-Helfer, Konfigurationserhalt und Rollback aktualisieren.
@@ -19,7 +20,17 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 package_dir="$(CDPATH= cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-if [[ -f "$package_dir/docs/INSTALLER.md" || -f "$package_dir/scripts/pack.sh" ]]; then
+if [[ ${1:-} == --modul ]]; then
+    shift
+    set -- --modul "$package_dir" "$@"
+elif [[ -f "$package_dir/docs/INSTALLER.md" || -f "$package_dir/scripts/pack.sh" ]]; then
+    # Die bisherigen Standardaufrufe laufen im Paket über denselben geschützten Updatepfad.
+    if [[ -f "$package_dir/scripts/app_modul.py" ]]; then
+        if [[ ${1:-} == --source-dir && ${2:-} -ef "$package_dir" ]]; then shift 2; fi
+        if [[ $# == 0 || ( $# == 1 && ( $1 == --yes || $1 == --check ) ) ]]; then
+            exec bash "$package_dir/kienzlefon-app-installieren.sh" --alt-update "$@"
+        fi
+    fi
     use_package=1
     for option in "$@"; do
         case "$option" in --ref|--ref=*|--source-dir|--source-dir=*) use_package=0 ;; esac
@@ -28,7 +39,7 @@ if [[ -f "$package_dir/docs/INSTALLER.md" || -f "$package_dir/scripts/pack.sh" ]
 fi
 
 # Keep stdin available for the operator's confirmation.
-exec python3 /dev/fd/3 "$@" 3<<'PY'
+exec python3 -IB /dev/fd/3 "$@" 3<<'PY'
 from __future__ import annotations
 
 import argparse
@@ -506,6 +517,14 @@ def detect_web_service(explicit: str | None) -> tuple[str, bool]:
         if re.fullmatch(r"(?:php(?:[0-9]+(?:\.[0-9]+)?)?-fpm|apache2)\.service", name):
             matches.append(name)
     matches = sorted(set(matches))
+    if not matches:
+        # A deliberately paused, uniquely identifiable PHP service may stay paused.
+        listing = command_systemctl(["list-unit-files", "--type=service", "--no-legend", "--no-pager"])
+        installed = [line.split()[0] for line in listing.stdout.splitlines() if line.strip()
+                     and re.fullmatch(r"(?:php(?:[0-9]+(?:\.[0-9]+)?)?-fpm|apache2)\.service", line.split()[0])]
+        if len(installed) == 1:
+            require_loaded_service(installed[0])
+            return installed[0], is_service_active(installed[0])
     if len(matches) != 1:
         raise UpdateError("Es wurde nicht genau ein laufender php-fpm-/apache2-Dienst gefunden; --web-service angeben.")
     return matches[0], True
@@ -674,8 +693,8 @@ def prepare_fetch(template: Path, installed: Path, candidate: Path) -> None:
         raise UpdateError(f"Shell-Prüfung fehlgeschlagen: {installed.name}")
 
 
-def main() -> int:
-    args = parser().parse_args()
+def main(argv=None, module=None) -> int:
+    args = parser().parse_args(argv)
     signal.signal(signal.SIGTERM, interrupt_update)
     signal.signal(signal.SIGINT, interrupt_update)
     webroot_input = Path(args.webroot)
@@ -819,7 +838,7 @@ def main() -> int:
         lookup = not args.no_service and b"--resolve-inbox" in source_data["telepraxis-app.php"]
         if lookup:
             prepare_lookup_units(source_files, webroot)
-            print("  Rufnummernauflösung: fehlende Units ergänzen und Timer aktivieren.")
+            print("  Rufnummernauflösung: fehlende Units ergänzen, vorhandenen Timerzustand beibehalten.")
         if args.check:
             print("Pruefung erfolgreich; es wurden keine Zieldateien, Dienste oder Sicherungen veraendert.")
             return 0
@@ -828,7 +847,7 @@ def main() -> int:
         worker_service: tuple[str, bool] | None = None
         fetch_service_states = []
         lookup_missing = []
-        timer_active = timer_enabled = False
+        timer_active = False
         if lookup:
             stack.enter_context(acquire_lock(SYSTEMD_DIR))
             for unit in LOOKUP_UNITS:
@@ -847,7 +866,6 @@ def main() -> int:
                     raise UpdateError(f"Zustand von {unit} konnte nicht ermittelt werden.")
             if lookup and LOOKUP_TIMER not in lookup_missing:
                 timer_active = is_service_active(LOOKUP_TIMER)
-                timer_enabled = command_systemctl(["is-enabled", LOOKUP_TIMER], allowed=(0, 1)).stdout.strip() in ("enabled", "enabled-runtime")
         if not args.no_service:
             for service in fetch_services:
                 require_loaded_service(service)
@@ -892,9 +910,6 @@ def main() -> int:
             if path.exists() or path.is_symlink():
                 raise UpdateError(f"Unit {unit} wurde parallel eingerichtet.")
             targets.append((f"systemd/{unit}", path))
-        backup, manifest = create_backup(backup_base, targets)
-        print(f"Sicherung: {backup}")
-
         original_services = []
         if web_service is not None and web_service[1]:
             original_services.append(web_service[0])
@@ -903,6 +918,11 @@ def main() -> int:
         original_services[:0] = [service for service, active in fetch_service_states if active]
         if timer_active:
             original_services.insert(0, LOOKUP_TIMER)
+        if module is not None:
+            module.begin(targets, original_services, lookup_missing)
+        else:
+            backup, manifest = create_backup(backup_base, targets)
+            print(f"Sicherung: {backup}")
         files_started = False
         enabling_timer = False
 
@@ -942,12 +962,22 @@ def main() -> int:
             start_order.extend(service for service, active in fetch_service_states if active)
             for service in start_order:
                 start_service(service)
-            if lookup:
+            if lookup and (timer_active or LOOKUP_TIMER in lookup_missing):
                 enabling_timer = True
-                if not timer_enabled:
+                if LOOKUP_TIMER in lookup_missing:
                     command_systemctl(["enable", LOOKUP_TIMER])
                 start_service(LOOKUP_TIMER)
+            if module is not None:
+                for key, path in targets:
+                    section, name = key.split("/", 1)
+                    candidate = source_files / name if section == "systemd" else temporary / section / name
+                    if sha256(candidate) != sha256(path):
+                        raise UpdateError("Prüfsumme nach Aktivierung abweichend.")
+                module.finish()
         except BaseException as exc:
+            if module is not None:
+                # Der äußere Modulrahmen stellt auch den gespeicherten Installationsstand wieder her.
+                raise
             # Finish recovery even if a second interrupt arrives during cleanup.
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -956,7 +986,7 @@ def main() -> int:
                 try:
                     stop_service(LOOKUP_TIMER)
                     stop_service(LOOKUP_SERVICE)
-                    if not timer_enabled:
+                    if LOOKUP_TIMER in lookup_missing:
                         command_systemctl(["disable", LOOKUP_TIMER])
                 except (UpdateError, OSError):
                     stop_errors.append(LOOKUP_TIMER)
@@ -992,12 +1022,17 @@ def main() -> int:
                 raise UpdateError(str(exc) + suffix) from exc
             raise UpdateError("Installation fehlgeschlagen." + suffix) from exc
         print("Update erfolgreich installiert.")
-        print("Hinweis: Der Austausch erfolgt atomar je Datei; ein Stromausfall ist keine atomare Gesamttransaktion.")
+        if module is None:
+            print("Hinweis: Der Austausch erfolgt atomar je Datei; ein Stromausfall ist keine atomare Gesamttransaktion.")
         return 0
 
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--modul"]:
+            import runpy
+            interface = runpy.run_path(str(Path(sys.argv[2]) / "scripts/app_modul.py"))
+            raise SystemExit(interface["run"](sys.modules[__name__], sys.argv[3:]))
         raise SystemExit(main())
     except UpdateError as error:
         print(f"Fehler: {error}", file=sys.stderr)

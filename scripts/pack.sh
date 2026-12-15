@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# v1.2 – gemeinsame Paketliste und Modulschnittstelle 1 für den Universalinstaller.
 # v1.1 – lokales Komponentenpaket mit dem Audio-Helfer für den SSH-Abholer.
 set -euo pipefail
 
@@ -7,8 +8,9 @@ if [[ $# != 2 || $1 != --output || $2 != /* ]]; then
   exit 2
 fi
 CDPATH= cd -P -- "$(dirname -- "$0")/.."
-exec python3 - "$2" <<'PY'
+exec python3 -IB - "$2" <<'PY'
 import os
+import runpy
 import sys
 import tarfile
 import tempfile
@@ -17,40 +19,15 @@ from pathlib import Path
 component = "kienzlefon-app"
 root = Path.cwd()
 output = Path(sys.argv[1])
-files = """
-scripts/pack.sh
-scripts/asterisk-nebenstellen.py
-scripts/telefonie-einrichten.py
-config/kienzlefon-app-asterisk.service
-docs/INSTALLER.md
-docs/APP-UPDATE.md
-zielserver-vorbereiten-v1.8.sh
-quellserver-vorbereiten-nginx-v1.2.sh
-quellserver-benutzer-erzeugen-v1.8.sh
-kienzlefon-app-update-v1.0.sh
-telepraxis-rufnummern.service
-telepraxis-rufnummern.timer
-telepraxis_fetch_and_decrypt.sh
-telepraxis-audio-delivery.py
-telepraxis-receive.php
-kontakt.php
-telepraxis-app.php
-sms-config.php
-telepraxis-sms.php
-telepraxis-sms-queue.php
-telepraxis-sms-worker.php
-telepraxis-sms-journal.php
-telepraxis-sms-receive-store.php
-telepraxis-sms-receive.php
-telepraxis-sms-inspect.php
-telepraxis-telephony.php
-telepraxis-telephony.js
-telepraxis-telephony-schema.json
-config/telephony-config.example.php
-config/sms-queue-web.example.json
-config/sms-queue-worker.example.json
-config/telepraxis-sms-worker.service
-""".split()
+check = root / "scripts/app_modul.py"
+if check.resolve() != check or not check.is_file():
+    sys.exit("Paketdatei fehlt: scripts/app_modul.py")
+module = runpy.run_path(str(check))
+try:
+    module["inspect_package"](root, syntax=False)
+except module["Problem"] as error:
+    sys.exit(str(error))
+files = (root / "scripts/app-dateien.txt").read_text(encoding="utf-8").splitlines()
 
 for name in files:
     path = root / name

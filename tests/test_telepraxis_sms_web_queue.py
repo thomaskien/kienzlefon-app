@@ -267,7 +267,8 @@ assert.ok(buildCardText(entry).includes(comment.text));
 let focused = false; let selection = null;
 const input = {value:'Unfertiger Kommentar',selectionStart:3,selectionEnd:8,
     closest:()=>null, matches:s=>s==='[data-comment-input]',getAttribute:()=>entry.file,
-    focus:()=>{focused=true;},setSelectionRange:(a,b)=>{selection=[a,b];}};
+    focus(){focused=true;document.activeElement=this;},
+    setSelectionRange(a,b){selection=[a,b];this.selectionStart=a;this.selectionEnd=b;}};
 const document = {activeElement:input,querySelector:()=>input};
 const CSS = {escape:x=>x};
 const els = {leftColumn:{scrollTop:18},middleBody:{scrollTop:25}};
@@ -275,8 +276,22 @@ const state = captureTransientState();
 els.leftColumn.scrollTop = 0;
 restoreTransientState(state);
 assert.equal(input.value,'Unfertiger Kommentar');
+assert.equal(document.activeElement,input);
+assert.equal(focused,false);
+assert.equal(selection,null);
+assert.deepEqual([input.selectionStart,input.selectionEnd],[3,8]);
+assert.equal(els.leftColumn.scrollTop,18);
+// Only an actual replacement should require restoring focus and caret positions.
+const replacement={...input,selectionStart:0,selectionEnd:0};
+document.activeElement=null;
+document.querySelector=()=>replacement;
+els.leftColumn.scrollTop=0;
+restoreTransientState(state);
+assert.equal(document.activeElement,replacement);
+assert.equal(replacement.value,'Unfertiger Kommentar');
 assert.equal(focused,true);
 assert.deepEqual(selection,[3,8]);
+assert.deepEqual([replacement.selectionStart,replacement.selectionEnd],[3,8]);
 assert.equal(els.leftColumn.scrollTop,18);
 '''
         result = subprocess.run([shutil.which("node"), "-e", program], text=True, capture_output=True)

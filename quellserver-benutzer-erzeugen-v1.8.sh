@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # quellserver-benutzer-erzeugen-v1.8.sh
 #
+# App 3.9.2: Formularempfang über den bestehenden SSH-Kanal ergänzen.
 # v1.8
 # von Dr. Thomas Kienzle / ChatGPT
 #
@@ -204,16 +205,17 @@ setup_dirs_and_ssh() {
   local inbox="${home}/inbox"
   local state_dir="${STATE_ROOT}/${user}"
 
-  install -d -o "$user" -g "$shared_group" -m 0710 "$home"
-  install -d -o "$user" -g "$user" -m 0700 "$ssh_dir"
-  install -d -o "$user" -g "$shared_group" -m 2770 "$inbox"
-
-  touch "$auth_keys"
-  if ! grep -Fqx "$ssh_pubkey" "$auth_keys"; then
-    printf '%s\n' "$ssh_pubkey" >> "$auth_keys"
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} != formular ]]; then
+    install -d -o "$user" -g "$shared_group" -m 0710 "$home"
+    install -d -o "$user" -g "$user" -m 0700 "$ssh_dir"
+    install -d -o "$user" -g "$shared_group" -m 2770 "$inbox"
+    touch "$auth_keys"
+    if ! grep -Fqx "$ssh_pubkey" "$auth_keys"; then
+      printf '%s\n' "$ssh_pubkey" >> "$auth_keys"
+    fi
+    chown "$user:$user" "$auth_keys"
+    chmod 0600 "$auth_keys"
   fi
-  chown "$user:$user" "$auth_keys"
-  chmod 0600 "$auth_keys"
 
   usermod -a -G "$shared_group" "$user"
   # Die Inbox ist gruppenschreibbar. Quittungsablage mit den Rechten des Abrufkanals anlegen.
@@ -454,7 +456,7 @@ main() {
 
   if [[ -z "$ssh_user" ]]; then ssh_user="$(ask_ssh_user)"; fi
   shared_group="tp-${ssh_user}"
-  ssh_pubkey="$(ask_ssh_pubkey)"
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} != formular ]]; then ssh_pubkey="$(ask_ssh_pubkey)"; fi
 
   home="${BASE_ROOT}/${ssh_user}"
   inbox="${home}/inbox"
@@ -474,9 +476,11 @@ main() {
     patch_contact_file "$SOURCE_STAGE/kontakt.php" "$otp_db" "/telepraxis-receive-${ssh_user}.php"
   fi
 
-  ensure_group "$shared_group"
-  install -d -o root -g root -m 0755 "$BASE_ROOT"
-  ensure_user "$ssh_user" "$home"
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} != formular ]]; then
+    ensure_group "$shared_group"
+    install -d -o root -g root -m 0755 "$BASE_ROOT"
+    ensure_user "$ssh_user" "$home"
+  fi
   setup_dirs_and_ssh "$ssh_user" "$shared_group" "$ssh_pubkey" "$with_forms"
   if (( with_forms )); then
     mkdir -p "$WEB_ROOT"
@@ -487,4 +491,10 @@ main() {
   show_summary "$ssh_user" "$shared_group" "$inbox" "$state_dir" "$target_php" "$ionos_secret" "$contact_php"
 }
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  package="$(CDPATH= cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+  if [[ -f "$package/kienzlefon-app-installieren.sh" ]]; then
+    exec bash "$package/kienzlefon-app-installieren.sh" --alt-kanal "$@"
+  fi
+  main "$@"
+fi

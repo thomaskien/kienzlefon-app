@@ -1,0 +1,9 @@
+{
+  "modul": "kienzlefon-app",
+  "version": "3.9.8",
+  "schnittstelle": 1,
+  "installer": "kienzlefon-app-installieren.sh",
+  "funktionen": ["app", "abholer", "abrufkanal", "formularempfang"],
+  "abhaengigkeiten": {},
+  "kompatibilitaet": {}
+}

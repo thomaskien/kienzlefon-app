@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# App 3.9.7 – öffentliche Schlüssel anzeigen und den SSH-Zugang vor dem Dienststart prüfen.
+# App 3.9.2: Abholer im Modulbetrieb ohne Neuinstallation der App ergänzen.
 # v1.8 (19.11.2026): Paketfähigen Abholer und Python-cryptography je Zielsystem installieren.
 # zielserver-vorbereiten-v1.8.sh
 #
@@ -346,6 +348,7 @@ prepare_account() {
 
 prepare_keys() {
   local user="$1" base="$2" ssh_key="$3" private="$4" public="$5"
+  [[ -d "$base" && ! -L "$base" ]] || { echo "Ungültiges Benutzerverzeichnis." >&2; return 1; }
   [[ ! -L "$base/.ssh" ]] || { echo "Symlink im SSH-Verzeichnis." >&2; return 1; }
   install -d -o "$user" -g "$user" -m 0700 "$base/.ssh"
 
@@ -358,8 +361,73 @@ check_key_paths "$1" "$1.pub"
 check_key_paths "$2" "$3"
 generate_ssh_keypair "$1"
 generate_decrypt_keypair "$2" "$3"
+echo
+echo "SSH-Public-Key für den Abrufbenutzer auf dem Quellserver (authorized_keys)"
+echo "$1.pub"
+ssh-keygen -y -P '' -f "$1" | awk '{print $1, $2}'
+echo
+echo "RSA-Public-Key für den Fon-Verschlüsseler und ggf. den Formularempfang"
+echo "$3"
+openssl pkey -in "$2" -passin pass: -pubout
+echo
+echo "Nur die öffentlichen Schlüssel weitergeben. Beide privaten Schlüssel bleiben hier."
 KEYS
   } | runuser -u "$user" -- flock --exclusive "$base" bash -seu -o pipefail -- "$ssh_key" "$private" "$public"
+}
+
+validate_source() {
+  [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9.:-]*$ && "$2" =~ ^[a-z_][a-z0-9_-]*$ &&
+     "$3" =~ ^[0-9]{1,5}$ ]] && (( 10#$3 >= 1 && 10#$3 <= 65535 )) ||
+    { echo "Quellhost, Benutzer oder SSH-Port ungültig." >&2; return 3; }
+}
+
+check_fetch_connection() {
+  local user="$1" base="$2" host="$3" remote_user="$4" port="$5" inbox="$6"
+  local client=(runuser -u "$user" -- ssh -n -T -i "$base/.ssh/telepraxis_fetch_key" -p "$port"
+    -o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey
+    -o ControlPath=none -o FingerprintHash=sha256 -o UpdateHostKeys=no
+    -o "UserKnownHostsFile=$base/.ssh/known_hosts" -o ConnectTimeout=10 -o ClearAllForwardings=yes)
+  # OpenSSH prompts for a new host and rejects changed keys. Confirm the saved trust
+  # on a fresh unattended connection, even if OpenSSH could not write known_hosts.
+  "${client[@]}" -o BatchMode=no -o StrictHostKeyChecking=ask "$remote_user@$host" true >/dev/null || return 1
+  "${client[@]}" -o BatchMode=yes -o StrictHostKeyChecking=yes "$remote_user@$host" \
+    "cd '$inbox' && test -r . && test -w . && test -x . &&
+     { test ! -e .kienzlefon-ack || { test -d .kienzlefon-ack && test -w .kienzlefon-ack && test -x .kienzlefon-ack; }; }" \
+    >/dev/null
+}
+
+setup_fetch_access() {
+  local user="$1" base="$2" host="$3" remote_user="$4" port="$5" answer="" prompt
+  local ssh_key="$base/.ssh/telepraxis_fetch_key" decrypt="$base/telepraxis_decrypt_private.pem"
+  validate_source "$host" "$remote_user" "$port"
+  if [[ -L "$base/.ssh/known_hosts" || ( -e "$base/.ssh/known_hosts" && ! -f "$base/.ssh/known_hosts" ) ]]; then
+    echo "Ungültige SSH-Hostschlüsseldatei." >&2
+    return 3
+  fi
+  check_key_paths "$ssh_key" "$ssh_key.pub"
+  check_key_paths "$decrypt" "$base/telepraxis_decrypt_public.pem"
+  if [[ -f "$ssh_key" ]]; then echo "SSH-Schlüssel prüfen und weiterverwenden."
+  else echo "Neuen SSH-Schlüssel für den Abholer erzeugen (Ed25519)."; fi
+  if [[ -f "$decrypt" ]]; then echo "RSA-Schlüssel prüfen und weiterverwenden."
+  else echo "Neuen RSA-Schlüssel für die Entschlüsselung erzeugen (4096 Bit)."; fi
+  read -r -p "Schlüssel wie angezeigt vorbereiten und öffentliche Schlüssel anzeigen? [J/n] " answer || return 2
+  case "$answer" in ""|j|J|ja|Ja|JA) ;; *) echo "Abgebrochen." >&2; return 2 ;; esac
+  prepare_keys "$user" "$base" "$ssh_key" "$decrypt" "$base/telepraxis_decrypt_public.pem"
+
+  printf '\nDie SSH-Zeile beim Abrufbenutzer %s auf %s hinterlegen. Port %s.\n' "$remote_user" "$host" "$port"
+  echo "Bei einem neuen Host den angezeigten SHA256-Fingerabdruck mit dem Quellserver vergleichen."
+  echo "Nur bei Übereinstimmung die OpenSSH-Abfrage mit yes bestätigen."
+  prompt="SSH-Zugang eingerichtet und Verbindung jetzt prüfen? [j/N] "
+  while :; do
+    read -r -p "$prompt" answer || return 2
+    case "$answer" in j|J|ja|Ja|JA) ;; *) echo "Abgebrochen. Die Schlüssel bleiben erhalten." >&2; return 2 ;; esac
+    if check_fetch_connection "$user" "$base" "$host" "$remote_user" "$port" "/srv/telepraxis/$remote_user/inbox"; then
+      echo "SSH-Anmeldung und Zugriffsrechte der Quell-Inbox erfolgreich geprüft."
+      return 0
+    fi
+    echo "SSH-Prüfung fehlgeschlagen. Hostschlüssel, Abrufbenutzer, authorized_keys und Inbox-Rechte prüfen." >&2
+    prompt="Verbindung erneut prüfen? [j/N] "
+  done
 }
 
 patch_app_file() {
@@ -452,6 +520,8 @@ replacements = {
     'LOCAL_OUT_DIR': local_out_dir,
     'PRIVATE_KEY_FILE': private_key_file,
     'SSH_IDENTITY_FILE': ssh_identity_file,
+    'SSH_EXTRA_OPTS': '-o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o IdentityAgent=none '
+                      '-o ControlPath=none -o UpdateHostKeys=no -o UserKnownHostsFile=' + str(pathlib.Path(ssh_identity_file).parent / 'known_hosts'),
     'SSH_PORT': remote_port,
     'RUN_FOREVER': '1',
     'SLEEP_SECONDS': '5',
@@ -533,10 +603,8 @@ show_summary() {
   local sms_credentials="${12}"
   local fetch_file="${13}"
   local service_name="${14}"
-  local ssh_pub="${15}"
-  local decrypt_pub="${16}"
-  local app_admin_password="${17}"
-  local sms_config_password="${18}"
+  local app_admin_password="${15}"
+  local sms_config_password="${16}"
 
   echo
   echo "Fertig."
@@ -563,21 +631,6 @@ show_summary() {
   echo "sms-config.php:          $sms_config_password"
   echo "----------------------------------------------------------------"
   echo
-  if [[ -n "$fetch_file" ]]; then
-    echo "SSH-Public-Key fuer das Quellsystem (authorized_keys):"
-    echo "----------------------------------------------------------------"
-    cat "$ssh_pub"
-    echo "----------------------------------------------------------------"
-    echo
-    echo "RSA-Public-Key fuer Fon und telepraxis-receive-<ssh-benutzer>.php auf dem Quellsystem:"
-    echo "----------------------------------------------------------------"
-    cat "$decrypt_pub"
-    echo "----------------------------------------------------------------"
-    echo
-    echo "Hinweise:"
-    echo "- Auf dem Quellsystem den obigen SSH-Public-Key in authorized_keys des dortigen SSH-Benutzers eintragen."
-    echo "- Den RSA-Public-Key am Kienzlefon-Verschlüsseler hinterlegen. Bei Formularempfang auch dem Quellserver-Setup übergeben."
-  fi
   echo "- Die lokale Inbox ist fuer ${WEB_USER} und ${user} vorbereitet."
   echo "- Die SMS-Credentials liegen ausserhalb des Webroots unter: $sms_credentials"
   echo "- sms-config.php ist ueber den normalen Webserver erreichbar und mit dem obigen Adminpasswort geschuetzt."
@@ -701,7 +754,6 @@ main() {
   if (( keys_only )); then
     prepare_account "$target_user" "$shared_group" "$base_dir"
     prepare_keys "$target_user" "$base_dir" "$ssh_key" "$decrypt_private" "$decrypt_public"
-    printf 'RSA-Public-Key fuer Fon und Empfangs-PHP: %s\nSSH-Public-Key fuer den Abrufkanal: %s\n' "$decrypt_public" "${ssh_key}.pub"
     return 0
   fi
   if (( with_fetch )); then
@@ -710,8 +762,10 @@ main() {
     source_port="$(ask_default 'SSH-Port auf dem Quellsystem' '22')"
     fetch_script="${BIN_DIR}/telepraxis_fetch_and_decrypt_${target_user}.sh"
   fi
-  ask_password_or_generate app_admin_password 'Supervisor/Adminpasswort fuer die kienzlefon app'
-  ask_password_or_generate sms_config_password 'Adminpasswort fuer sms-config.php'
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} != abholer ]]; then
+    ask_password_or_generate app_admin_password 'Supervisor/Adminpasswort fuer die kienzlefon app'
+    ask_password_or_generate sms_config_password 'Adminpasswort fuer sms-config.php'
+  fi
 
   pull_dir="${base_dir}/.encrypted"
   inbox_dir="${base_dir}/inbox"
@@ -725,9 +779,12 @@ main() {
   remote_dir="/srv/telepraxis/${source_user}/inbox"
 
   local app_component
-  patch_app_file "$SOURCE_STAGE/telepraxis-app.php" "$inbox_dir" "$app_admin_password"
-  patch_sms_files "$SOURCE_STAGE/telepraxis-sms.php" "$SOURCE_STAGE/sms-config.php" "$sms_credentials" "$sms_config_password"
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} != abholer ]]; then
+    patch_app_file "$SOURCE_STAGE/telepraxis-app.php" "$inbox_dir" "$app_admin_password"
+    patch_sms_files "$SOURCE_STAGE/telepraxis-sms.php" "$SOURCE_STAGE/sms-config.php" "$sms_credentials" "$sms_config_password"
+  fi
   if (( with_fetch )); then
+    validate_source "$source_host" "$source_user" "$source_port"
     patch_fetch_file "$SOURCE_STAGE/$FETCH_FILE" "$source_host" "$source_user" "$source_port" "$remote_dir" "$pull_dir" "$inbox_dir" "$decrypt_private" "$ssh_key"
     bash -n "$SOURCE_STAGE/$FETCH_FILE"
   fi
@@ -748,18 +805,22 @@ main() {
   verify_php_extensions
   lint_web_files
 
-  prepare_account "$target_user" "$shared_group" "$base_dir"
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} != abholer ]]; then
+    prepare_account "$target_user" "$shared_group" "$base_dir"
+  fi
   if (( with_fetch )); then
-    prepare_keys "$target_user" "$base_dir" "$ssh_key" "$decrypt_private" "$decrypt_public"
+    setup_fetch_access "$target_user" "$base_dir" "$source_host" "$source_user" "$source_port"
     install -d -o "$target_user" -g "$target_user" -m 0750 "$pull_dir"
   fi
-  ensure_dirs "$target_user" "$shared_group" "$inbox_dir" "$config_dir"
-  ensure_sms_credentials_file "$target_user" "$shared_group" "$sms_credentials"
-  mkdir -p "$WEBROOT_DIR"
-  for app_component in "${WEB_FILES[@]}"; do
-    backup_if_exists "${WEBROOT_DIR}/${app_component}"
-    install -m 0644 "$SOURCE_STAGE/$app_component" "$WEBROOT_DIR/$app_component"
-  done
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} != abholer ]]; then
+    ensure_dirs "$target_user" "$shared_group" "$inbox_dir" "$config_dir"
+    ensure_sms_credentials_file "$target_user" "$shared_group" "$sms_credentials"
+    mkdir -p "$WEBROOT_DIR"
+    for app_component in "${WEB_FILES[@]}"; do
+      backup_if_exists "${WEBROOT_DIR}/${app_component}"
+      install -m 0644 "$SOURCE_STAGE/$app_component" "$WEBROOT_DIR/$app_component"
+    done
+  fi
 
   if (( with_fetch )); then
     mkdir -p "$BIN_DIR"
@@ -775,10 +836,20 @@ main() {
     systemctl enable --now "$service_name"
   fi
 
+  if [[ ${KIENZLE_APP_TEILSCHRITT:-} == abholer ]]; then
+    echo "SSH-Abholer und Entschlüssler ergänzt. Dienst gestartet."
+    return
+  fi
   install_lookup_timer
   restart_active_web_services
 
-  show_summary "$target_user" "$shared_group" "$source_host" "$source_user" "$source_port" "$base_dir" "$inbox_dir" "$config_dir" "$app_target" "$sms_lib_target" "$sms_config_target" "$sms_credentials" "$fetch_script" "$service_name" "${ssh_key}.pub" "$decrypt_public" "$app_admin_password" "$sms_config_password"
+  show_summary "$target_user" "$shared_group" "$source_host" "$source_user" "$source_port" "$base_dir" "$inbox_dir" "$config_dir" "$app_target" "$sms_lib_target" "$sms_config_target" "$sms_credentials" "$fetch_script" "$service_name" "$app_admin_password" "$sms_config_password"
 }
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  package="$(CDPATH= cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+  if [[ -f "$package/kienzlefon-app-installieren.sh" ]]; then
+    exec bash "$package/kienzlefon-app-installieren.sh" --alt-app "$@"
+  fi
+  main "$@"
+fi

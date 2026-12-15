@@ -2,11 +2,41 @@
 
 Kompakte Web-App zur Bearbeitung eingehender JSON-Vorgänge aus der konfigurierten Inbox.
 
+[Installationspaket 3.9.8 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.8) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+
+**3.9.8** speichert die Nebenstelle wieder im Bookmark-Link. Beim Öffnen prüft
+die App die Nummer über die Middleware. Eine bereits bestätigte Auswahl bleibt
+beim Neuladen erhalten.
+
+**3.9.7** zeigt beim Einrichten des Abholers die öffentlichen SSH- und RSA-Schlüssel
+zum Kopieren an. Der Installer erzeugt fehlende Schlüsselpaare und startet den
+Abholer erst nach erfolgreicher [SSH-Prüfung](docs/INSTALLER.md#ssh-zugang-des-abholers).
+
+**3.9.6** blendet Meldungen über fehlgeschlagene Anrufe und Vermittlungsergebnisse
+nach 30 Sekunden aus. Mit × lassen sie sich sofort schließen. Die Bedienelemente
+für laufende Rücksprachen bleiben sichtbar.
+
+**3.9.5** unterstützt die persönliche Telefonwahl mit Kienzlefon 3.2 und
+T2med-Middleware 1.8. In der Kopfzeile steht nur die Nummer oder ein Gedankenstrich.
+Die Akte öffnet sich über das GDT-Ziel des Rechners. Hinweise zur Umstellung
+stehen in der [Installationsanleitung](docs/INSTALLER.md#telefonwahl-ab-395).
+
+**3.9.4** lässt alle Benutzer ihr eigenes Telefon aus der Nebenstellenliste auswählen.
+Bei der automatischen Aktualisierung bleiben unveränderte Karten, Tabellenzeilen,
+Telefonfelder und Zähler im Browser erhalten.
+
+**3.9.3** zeigt die Nebenstellen auch ohne eigenes Telefon. Telefonbuch, Wahlfeld
+und Wahlwiederholung belegen zusammen die Breite zweier Nebenstellen.
+Seit **3.9.2** unterstützt die App die [Modulschnittstelle 1 für den Universalinstaller ab 1.13](docs/INSTALLER.md).
+Der Einstieg `bash kienzlefon-app-installieren.sh` funktioniert auch eigenständig.
+Er erkennt vorhandene Rollen, schützt Einstellungen und pausierte Dienste beim Update
+und prüft vor der Freigabe den tatsächlichen Installationsstand.
+
 Die **kienzlefon app** hieß bisher **telepraxis-app**. Seit **3.8.3** heißt das Feld für das eigene Telefon **Telefon**. Version **3.8.2** schaltet Rufgruppen nach den Freigaben im Fon-Webadmin. Version **3.8.1** zeigt
 T2med-Aktentreffer einzeilig als „Nachname, Vorname“. Bei Platzmangel zeigt der
 Tooltip die vollständige Rufnummer. Version **3.7** ergänzte
 Teilanliegen, Audio-Beilagen aus der Inbox und die optionale Telefonieübersicht.
-Das installierbare App-Paket steht im [Release v3.8.4](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.8.4) zum Download. Die Screenshots zeigen ältere Versionen.
+Die Screenshots zeigen ältere Versionen.
 
 Die Haupt-App bleibt `telepraxis-app.php`. Für SMS-Versand wird zusätzlich `telepraxis-sms.php` als separate Funktionsdatei eingebunden; die Konfiguration erfolgt über `sms-config.php`.
 
@@ -36,12 +66,12 @@ leert. Die App kann den Ordner selbst anlegen. Liegt die Inbox unterhalb des
 Webroots, muss der Webserver direkte HTTP-Zugriffe auf die gesamte Inbox
 einschließlich ihrer Unterordner sperren.
 
-Die Kopfzeile zeigt Eingabefelder für **Benutzer** und **Telefon**, solange die
-jeweilige Angabe fehlt. Im Hamburger-Menü lassen sich beide Werte jederzeit
-ändern und mit **Speichern** (oder Enter) übernehmen. Benutzer bezeichnet
-den Bearbeiter, etwa `Julia` oder `Dr. Müller`. Im Feld **Telefon** steht die eingerichtete Kennung, etwa `203` oder `empfang-1`. Die App übergibt sie als `client_id` an T2med.
-Die Angaben werden getrennt im Browser gespeichert. Änderungen in den
-Eingabefeldern gelten erst nach Speichern für Vorgänge und Telefonaktionen.
+Die Kopfzeile fragt nach **Benutzer** und **Telefon**, wenn eine Angabe fehlt.
+Beide Felder lassen sich im Hamburger-Menü ändern und mit **Speichern** übernehmen.
+Der Bearbeitername, etwa `Julia`, wird lokal gespeichert. Das Feld **Telefon**
+zeigt in der Kopfzeile nur die Nummer oder „—“. Im Verzeichnismodus liegt die
+Telefonwahl in der geschützten Serversitzung. Der bisherige Arbeitsplatzmodus
+unterstützt weiterhin Kennungen wie `empfang-1` für die Nebenstelle 201.
 
 Links erscheinen die Vorgänge des eigenen Benutzers, auch nach einem Wechsel
 des Telefons. Vorgänge anderer Benutzer bleiben in der mittleren Spalte sichtbar.
@@ -50,25 +80,26 @@ mehreren Anliegen speichert jedes Häkchen den zugehörigen Benutzer und Zeitpun
 Sobald alle Teilanliegen erledigt sind, schließt **Fertig** den Kasten ab.
 Die Eingabestruktur steht im [Vertrag für Mehrfach-Anliegen](docs/vorgang-v1/ANLIEGEN.md).
 Kommentare, Statusänderungen, Papierkorb-Aktionen und SMS werden dem Benutzer
-zugeordnet. Für Bearbeitungsaktionen ist ein Benutzer erforderlich; für die
-optionalen T2med-Aktionen zusätzlich eine Telefonkennung.
+zugeordnet. Für Bearbeitungsaktionen ist ein Benutzer erforderlich.
+Der Aktenaufruf im Verzeichnismodus braucht ein eindeutiges GDT-Ziel.
 
-Der Button **Bookmark-Link** berücksichtigt die aktuell ausgefüllten Felder,
-auch wenn nur eines gesetzt ist:
+Der Button **Bookmark-Link** berücksichtigt die aktuell ausgefüllten Felder.
+Ein Benutzer oder eine Nebenstelle allein genügt.
 
 ```text
-telepraxis-app.php?benutzer=Julia&arbeitsplatz=empfang-1
-telepraxis-app.php?arbeitsplatz=empfang-1
+telepraxis-app.php?benutzer=Julia&arbeitsplatz=300
+telepraxis-app.php?arbeitsplatz=201
 telepraxis-app.php?benutzer=Julia
 ```
 
-Enthält die URL eines dieser Felder, bleiben nicht mitgegebene Felder bewusst
-leer: Ein Lesezeichen mit Telefonkennung fragt deshalb nach dem Benutzer und übernimmt keinen
-zuletzt gespeicherten Namen. Ohne diese URL-Parameter gelten die gespeicherten
-Angaben. Ein früher gespeicherter `Platz` wird beim ersten Start ohne Parameter
-als bisheriger Bearbeiter übernommen; der neue Telefonplatz wird separat gesetzt.
-Alte Vorgänge und Kommentare behalten ihre bisherigen Bearbeiterangaben als
-Rückfallwerte. Lesezeichen verwenden weiterhin den URL-Parameter `arbeitsplatz`.
+Ein Link mit Telefon allein lässt den Benutzer leer. Ohne URL-Parameter gelten
+die gespeicherten Angaben. Im Verzeichnismodus behält ein reiner Benutzerlink
+die bereits bestätigte Telefonwahl bei. Der Parameter `arbeitsplatz` gibt die
+gewünschte Nebenstelle vor. Die App prüft die Nummer im aktuellen Verzeichnis
+und lässt die Middleware einen Wechsel bestätigen. Ein Link von einer fremden
+Webseite kann das Telefon nicht umstellen. Das Öffnen löst keinen Anruf aus.
+GDT-Ziel, Rufgruppenrechte und Anmeldung bleiben unabhängig. Die bisherige
+Telefonie ohne Control v2 unterstützt weiterhin Kennungen wie `empfang-1`.
 
 Die App lädt die Daten regelmäßig neu und eignet sich damit für den laufenden Einsatz im Praxisalltag.
 
@@ -99,7 +130,7 @@ Die Administration und die Middleware geben die Schaltmöglichkeiten vor.
 
 Seit **3.8.4** sind die Nebenstellen nach Nummer sortiert. Links steht die Bezeichnung, rechts die vollständige Nummer. Die Hintergrundfarbe zeigt den Zustand an. Grün bedeutet frei, Orange klingelt, Rot belegt und Grau unbekannt, veraltet oder nicht erreichbar. Die Zifferntasten zur Wahl folgen der angezeigten Reihenfolge.
 
-Universalinstaller ab 1.9 bietet im Praxismenü unter **5** die lokale Asterisk-Anzeige, die Verbindung zu einer externen T2med-Middleware und die vollständige lokale T2med-Installation an. Middleware ab 1.5.2 richtet den lokalen App-Zugang automatisch ein. Beim ersten Öffnen erkennt die App eine eingerichtete Quelle. Eine gespeicherte Auswahl im Hamburger-Menü hat Vorrang. [Installationsanleitung](docs/INSTALLER.md)
+Die lokale Asterisk-Anzeige und die Verbindung zu einer externen T2med-Middleware lassen sich im App-Modul mit `--konfigurieren` einrichten. Die lokale Middleware hat einen eigenen Installer. Beim ersten Öffnen erkennt die App eine eingerichtete Quelle. Eine gespeicherte Auswahl im Hamburger-Menü hat Vorrang. [Installationsanleitung](docs/INSTALLER.md)
 
 Für die manuelle Einrichtung eine Kopie der [Beispielkonfiguration](config/telephony-config.example.php)
 unter `/etc/kienzlefon-app/telephony-config.php` oder am PHP-seitig gesetzten
@@ -110,8 +141,71 @@ Die Schlüsseldatei liegt außerhalb des Webroots, ist für PHP lesbar und hat
 Modus `0600`. Der Proxy braucht denselben Web-Zugriffsschutz wie die App.
 [Telefonievertrag v1.0.2](docs/telefonie-v1/HTTP.md)
 
+### Telefonieren und Tastaturbedienung ab 3.9.1
+
+| Taste | Funktion |
+|---|---|
+| **T** | Nebenstellen auf- oder zuklappen. Beim Öffnen mit T erscheinen die Auswahltasten. |
+| **V** | Telefonbuch öffnen, auch bei aktiver Nebenstellenauswahl. |
+| **W** | Wahlfeld öffnen, Rufnummer eingeben und mit Enter bestätigen. |
+| **X** | Anrufliste des eigenen Telefons öffnen. Ein Klick auf eine wählbare Kachel ruft die Nummer erneut an. |
+| **1–9**, **A**, **B**, **C** … | In der angezeigten Reihenfolge auswählen. T, V, W und X bleiben reserviert. |
+| **0** | Zum nächsten Block wechseln. |
+| **Esc** | Dialog schließen oder die Tastenauswahl der Nebenstellen verlassen. |
+
+Alle Mitarbeitenden können im gemeinsamen Telefonbuch Kontakte mit einer oder mehreren
+Nummern anlegen, bearbeiten und löschen. Die Suche findet Wortteile an jeder Stelle im
+Namen. Nach Eingabe von `kie` wählt **4** den vierten Treffer. **Enter** wechselt vom
+Suchfeld zur Auswahl per Buchstabe. Bei mehreren Nummern folgt die Nummernauswahl.
+
+Während eines Gesprächs **Vermitteln** wählen und eine Nebenstelle, eine frei eingegebene
+Nummer oder einen Telefonbuchkontakt als Ziel festlegen. Je nach Gesprächsstatus ist
+direktes Durchstellen oder eine Rücksprache mit anschließender Übergabe oder Rückkehr möglich.
+
+Im Bereich **Neu** führt **Enter** auf der Überschrift zur ersten Karte. Die Pfeiltasten
+bewegen den Fokus über ganze Karten, die Leertaste setzt oder entfernt die Markierung.
+**Enter** übernimmt die fokussierte Karte in **In Bearbeitung**.
+
+### Einrichtung der Gesprächssteuerung v2
+
+Unter **Benutzer und Telefon → Telefon** eine Nebenstelle anhand von Nummer und
+Bezeichnung auswählen und **Speichern** drücken. Zum Abwählen den ersten Eintrag
+**Telefon auswählen** speichern. Im freigegebenen Verzeichnismodus stehen auch
+neue externe Nebenstellen wie 300 sofort nach dem Abgleich zur Auswahl. Die
+hinterlegte Mobilnummer bleibt in Fon. Wer bewusst eine Nummer ins Wahlfeld tippt,
+wählt sie nach den üblichen Wahlregeln. Mehrere Benutzer können dasselbe Telefon
+verwenden. Die Telefonwahl verändert keine Rufgruppen.
+
+Der App-Server hält die Auswahl in der PHP-Sitzung. Aktualisieren und Wiederverbinden
+verwenden die bestätigte Wahl weiter. Nach Sitzungsende oder wenn die Nebenstelle
+gelöscht und neu angelegt wurde, muss sie erneut gewählt werden. Ohne persönliche
+Webanmeldung gelten alle Tabs derselben Browsersitzung als ein Benutzer. Vor einem
+Benutzerwechsel Telefon abwählen oder getrennte Browserprofile verwenden.
+
+Die Übersicht verwendet den Basiszugang. Die App sperrt Telefonaktionen bei Ausfall
+oder veraltetem Stand. Nach einer unklaren Wahlantwort prüft sie den ursprünglichen
+Auftrag über seine ID. Der Aktenaufruf hat im Verzeichnismodus ein unabhängiges
+GDT-Ziel. Ein fehlendes oder mehrdeutiges Ziel sperrt nur den Aktenaufruf.
+
+Der Proxy erkennt den Modus über `practice/capabilities`. Er nutzt die Datei
+`<token_file>.workplace` und für die separate Rufnummernsuche `<token_file>.lookup`.
+Für v2 muss `pbx_id` zur Anlage passen. Im bisherigen Arbeitsplatzmodus bleibt
+`KIENZLEFON_WORKPLACE_ID` als Vorgabe erhalten. Bei abweichenden alten Kennungen
+ist die Zuordnung in `clients` erforderlich. Die neue Telefonwahl braucht diese
+Liste nicht. Normal und ROT verwenden weiterhin den bisherigen Gruppenzugang.
+
+Der Proxy speichert Telefonbuch und Anrufliste mit PDO SQLite in `telefonie.sqlite`
+im privaten Konfigurationsverzeichnis neben der installierten SMS-Konfigurationsdatei.
+Optional verweist `data_dir` auf ein eigenes, für PHP beschreibbares Verzeichnis außerhalb
+des Webroots. Die App erfasst Anrufe für höchstens 30 Tage. Im Verzeichnismodus ist die
+Anrufliste auf die Anlage, den Benutzer und die aktuelle Telefonwahl beschränkt.
+Ein Wechsel beginnt eine neue Liste. Im Altmodus gilt die Liste je Anlage und Nebenstelle. Ältere Einträge werden beim Datenbankzugriff und beim regulären Inbox-Abgleich
+bereinigt. Die Middleware liefert den aktuellen Stand und einzelne Ereignisse.
+Bei geschlossener App können Anrufe fehlen. Bei sehr kurzen Anrufen kann die Rufnummer fehlen.
+
 ## Optionale kienzlefon-t2med-Anbindung
 
+Die folgenden Angaben betreffen die bisherige direkte Anbindung ohne Arbeitsplatz-Proxy.
 Die Einstellungen stehen wie bisher im Kopf von `telepraxis-app.php`.
 Standardmäßig ist die Anbindung ausgeschaltet. Zum Aktivieren beide Konstanten
 anpassen; die Beispieladresse durch die eigene Middleware-Adresse ersetzen:
@@ -224,6 +318,10 @@ Die App unterstützt die aktuell besprochenen Request-Typen des Telefonassistent
 5. Vorgänge bearbeiten, abschließen, löschen oder bei vorhandener Rückrufnummer SMS senden
 
 ## Bestehende App aktualisieren
+
+Für den Standardaufbau ab Paket 3.9.2 ermittelt `sudo bash kienzlefon-app-installieren.sh --status`
+den Bestand. `sudo bash kienzlefon-app-installieren.sh --update` übernimmt alle installierten
+Rollen ohne Rollenargumente. [Sicherung und Wiederanlauf](docs/APP-UPDATE.md)
 
 Für bestehende Zielsysteme gibt es `kienzlefon-app-update-v1.0.sh`. Der Updater
 aktualisiert die App und ihre SMS-Bibliotheken, übernimmt die vorhandenen
@@ -376,7 +474,7 @@ Das Ziel ist, dass sensible JSON-Daten:
 Für den gemeinsamen Installer die Komponente im Projektordner `ionos` packen.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.8.tar.gz
 ```
 
 Die Aufrufe für Schlüsselvorbereitung vor dem Fon-Setup, Zielinstallation, Quellkanal und Update stehen in der [Anleitung für den gemeinsamen Installer](docs/INSTALLER.md).
@@ -741,6 +839,7 @@ Mit PHP CLI, Python 3 und Node.js im `PATH`:
 ```sh
 python3 -B -m unittest discover -s tests
 php -l telepraxis-app.php
+bash -n kienzlefon-app-installieren.sh
 bash -n zielserver-vorbereiten-v1.8.sh
 bash -n kienzlefon-app-update-v1.0.sh
 git diff --check

@@ -9,6 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,7 @@ WEB = {
     "telepraxis-telephony.php", "telepraxis-telephony.js", "telepraxis-telephony-schema.json",
 }
 PAYLOAD = WEB | {
+    "modul.json", "kienzlefon-app-installieren.sh", "scripts/app_modul.py", "scripts/app-dateien.txt",
     TARGET, CHANNEL, UPDATER, "telepraxis-rufnummern.service", "telepraxis-rufnummern.timer",
     "quellserver-vorbereiten-nginx-v1.2.sh", "telepraxis_fetch_and_decrypt.sh",
     "telepraxis-audio-delivery.py", "telepraxis-receive.php", "kontakt.php", "telepraxis-sms-worker.php", "telepraxis-sms-inspect.php",
@@ -54,7 +56,28 @@ systemctl() {
 usermod() { event usermod "$@"; }
 chown() { :; }
 setfacl() { :; }
-runuser() { [[ $1 == -u && $3 == -- ]]; shift 3; "$@"; }
+runuser() {
+  [[ $1 == -u && $3 == -- ]]
+  if [[ $4 == ssh ]]; then event ssh-user "$2"; fi
+  shift 3
+  "$@"
+}
+ssh() {
+  event ssh "$@"
+  if [[ -n "${TEST_SSH_INBOX:-}" ]]; then
+    local args=("$@") last=$(($# - 1))
+    [[ ${args[$((last-1))]} == *@127.0.0.1 ]] || return 1
+    args[$last]="${args[$last]//${TEST_REMOTE_DIR}/${TEST_SSH_INBOX}}"
+    command ssh "${args[@]}"
+    return
+  fi
+  if [[ -f "$SANDBOX/fail-once" ]]; then
+    mv "$SANDBOX/fail-once" "$SANDBOX/attempted"
+    return 255
+  fi
+  if [[ -f "$SANDBOX/deny-batch" && "$*" == *"BatchMode=yes"* ]]; then return 255; fi
+  [[ ! -f "$SANDBOX/deny-ssh" ]]
+}
 flock() { [[ $1 == --exclusive && -d $2 ]]; shift 2; "$@"; }
 install() {
   local args=()
@@ -168,7 +191,7 @@ class AppPackageTests(unittest.TestCase):
 
     def test_key_preparation_reuse_then_install_and_check_from_extracted_package(self):
         args = ("--user", "kanal1")
-        self.setup_host(TARGET, "--prepare-keys", *args)
+        prepared = self.setup_host(TARGET, "--prepare-keys", *args)
         base = self.host / "srv/kanal1"
         rsa = base / "telepraxis_decrypt_private.pem"
         rsa_pub = base / "telepraxis_decrypt_public.pem"
@@ -177,6 +200,9 @@ class AppPackageTests(unittest.TestCase):
         saved = {p: p.read_bytes() for p in (rsa, rsa_pub, ssh, ssh_pub)}
         self.assertTrue(saved[rsa_pub].startswith(b"-----BEGIN PUBLIC KEY-----"))
         self.assertTrue(saved[ssh_pub].startswith(b"ssh-ed25519 "))
+        self.assertIn(" ".join(ssh_pub.read_text().split()[:2]), prepared.stdout)
+        self.assertIn(rsa_pub.read_text(), prepared.stdout)
+        self.assertNotIn("PRIVATE KEY", prepared.stdout + prepared.stderr)
         self.assertFalse((base / "inbox").exists())
         self.assertFalse((self.host / "web").exists())
         self.assertNotIn("packages", (self.host / "events").read_text())
@@ -188,7 +214,7 @@ class AppPackageTests(unittest.TestCase):
         self.setup_host(TARGET, "--prepare-keys", *args)
         self.assertEqual({p: p.read_bytes() for p in saved}, saved)
         self.setup_host(TARGET, "--source-dir", self.source, *args,
-                        stdin="source.example\nabruf1\n2222\nTestApp\nTestSMS\n")
+                        stdin="source.example\nabruf1\n2222\nTestApp\nTestSMS\nja\nja\n")
         self.assertEqual({p: p.read_bytes() for p in saved}, saved)
         web = self.host / "web"
         self.assertEqual({p.name for p in web.iterdir()}, WEB)
@@ -261,6 +287,53 @@ class AppPackageTests(unittest.TestCase):
         self.setup_host(TARGET, "--prepare-keys", *args, success=False)
         self.assertEqual(rsa_pub.read_bytes(), saved[rsa_pub])
         self.assertFalse(rsa.exists())
+
+    def test_extend_fetch_shows_public_keys_retries_and_checks_before_service(self):
+        args = ("--source-dir", self.source, "--user", "praxis")
+        self.setup_host(TARGET, *args, "--no-fetch", stdin="TestApp\nTestSMS\n")
+        home = self.host / "srv/praxis"
+        web = {p.name:p.read_bytes() for p in (self.host / "web").iterdir()}
+        def extend(answers, success):
+            with mock.patch.dict(os.environ, KIENZLE_APP_TEILSCHRITT="abholer"):
+                return self.setup_host(TARGET, *args, "--with-fetch", success=success,
+                                       stdin="source.example\nabruf\n2222\n" + answers)
+        extend("nein\n", False)
+        self.assertFalse((home / ".ssh").exists())
+        (self.host / "deny-ssh").touch()
+        denied = extend("ja\nja\nnein\n", False)
+        self.assertIn("SSH-Prüfung fehlgeschlagen", denied.stderr)
+        self.assertNotIn("enable --now telepraxis-fetch", (self.host / "events").read_text())
+        self.assertFalse((self.host / "units/telepraxis-fetch-and-decrypt-praxis.service").exists())
+        self.assertFalse((self.host / "bin/telepraxis_fetch_and_decrypt_praxis.sh").exists())
+        pub = home / ".ssh/telepraxis_fetch_key.pub"
+        self.assertIn(" ".join(pub.read_text().split()[:2]), denied.stdout)
+        self.assertIn((home / "telepraxis_decrypt_public.pem").read_text(), denied.stdout)
+        self.assertNotIn("PRIVATE KEY", denied.stdout + denied.stderr)
+        private = [home / ".ssh/telepraxis_fetch_key", home / "telepraxis_decrypt_private.pem"]
+        keys = [p.read_bytes() for p in private]
+        (self.host / "deny-ssh").rename(self.host / "fail-once")
+        result = extend("\nja\nja\n", True)
+        self.assertIn("weiterverwenden", result.stdout)
+        self.assertIn("SSH-Prüfung fehlgeschlagen", result.stderr)
+        self.assertEqual(keys, [p.read_bytes() for p in private])
+        self.assertEqual(web, {p.name:p.read_bytes() for p in (self.host / "web").iterdir()})
+        events = (self.host / "events").read_text()
+        self.assertEqual(events.count("ssh-user praxis"), 4)
+        self.assertIn("StrictHostKeyChecking=ask", events)
+        self.assertIn("StrictHostKeyChecking=yes", events)
+        self.assertIn("abruf@source.example", events)
+        self.assertIn("/srv/telepraxis/abruf/inbox", events)
+        self.assertLess(events.rindex("ssh-user praxis"), events.index("enable --now telepraxis-fetch"))
+
+    def test_batch_login_failure_leaves_only_prepared_keys(self):
+        (self.host / "deny-batch").touch()
+        self.setup_host(TARGET, "--user", "praxis", "--with-fetch", success=False,
+                        stdin="source.example\nabruf\n22\nTestApp\nTestSMS\nja\nja\nnein\n")
+        self.assertTrue((self.host / "srv/praxis/.ssh/telepraxis_fetch_key.pub").is_file())
+        self.assertFalse((self.host / "web").exists())
+        events = (self.host / "events").read_text()
+        self.assertIn("BatchMode=yes", events)
+        self.assertNotIn("enable --now", events)
 
     def test_praxis_menu_local_only(self):
         (self.source / "telepraxis-audio-delivery.py").unlink()
@@ -379,7 +452,7 @@ esac
         standalone.mkdir()
         for script in (TARGET, CHANNEL):
             shutil.copy(self.source / script, standalone / script)
-        self.setup_host(standalone / TARGET, upstream=self.source, stdin="ziel1\nsource.example\nabruf1\n22\nTestApp\nTestSMS\n")
+        self.setup_host(standalone / TARGET, upstream=self.source, stdin="ziel1\nsource.example\nabruf1\n22\nTestApp\nTestSMS\nja\nja\n")
         base = self.host / "srv/ziel1"
         public_input = ((base / ".ssh/telepraxis_fetch_key.pub").read_text()
                         + (base / "telepraxis_decrypt_public.pem").read_text())

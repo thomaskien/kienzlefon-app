@@ -1,10 +1,81 @@
 # kienzlefon app aktualisieren
 
-`kienzlefon-app-update-v1.0.sh` aktualisiert eine bestehende Installation auf dem
-Zielsystem. Der bisherige `zielserver-vorbereiten-v1.8.sh` bleibt fuer die
-Einrichtung zustaendig. Ab App 3.8 ergänzt der Updater die systemd-Units für
-die Rufnummernauflösung und aktiviert den Timer. Benutzer, Gruppen, Schlüssel,
-nginx-Konfiguration und Systempakete verwaltet weiterhin der Zielserver-Installer.
+## Modulupdate ab App 3.9.2
+
+Im Standardaufbau verwendet der [Modulinstaller](INSTALLER.md) den bisherigen
+Updater für die Praxis-App und übernimmt auch die Pflege eines Quellkanals.
+Das Modul erkennt die installierte Rolle selbst.
+
+Ab 3.9.8 enthält **Bookmark-Link** die im Menü gewählte Nebenstelle.
+Frühere Links ohne Nummer lassen sich mit der gewünschten Auswahl neu erstellen.
+Beim Öffnen eines Links mit Nebenstelle 300 die Kopfzeile prüfen und neu laden.
+Die bestätigte Auswahl soll erhalten bleiben, ohne einen Anruf zu starten.
+
+Ein Update auf 3.9.7 behält die Schlüssel und den Dienstzustand bei.
+Für die nachträgliche [SSH-Prüfung](INSTALLER.md#ssh-zugang-des-abholers)
+im Universalinstaller **4 – Bestehende Komponente konfigurieren** wählen,
+dann **Kienzlefon-App** und **2**. Dafür muss der Abholer nicht abgeschaltet werden.
+
+Ab App 3.9.6 verschwinden Meldungen über fehlgeschlagene Anrufe und
+Vermittlungsergebnisse 30 Sekunden nach dem ersten Anzeigen. Mit × lassen
+sie sich vorher schließen. Laufende Rücksprachen bleiben bedienbar.
+
+Ab App 3.9.5 zuerst die Übersicht ohne eigene Nebenstelle prüfen.
+Das App-Update schaltet die Anlage nicht um. Die [Telefoniekonfiguration](INSTALLER.md#telefonwahl-ab-395)
+beschreibt Freigabe und Umstellung auf die persönliche Wahl mit Fon 3.2 und
+Middleware 1.8. Bestehende Kopplungen funktionieren bis zur Umstellung weiter.
+
+Unter **Telefon** eine Nebenstelle auswählen, speichern und die Seite neu laden.
+Die Kopfzeile soll nur die gewählte Nummer zeigen. Beim Wechsel von 201 auf 300
+muss der Aktenaufruf weiter am in T2med konfigurierten Rechner ankommen.
+Mit fehlender GDT-Zuordnung müssen Wahl und Vermittlung weiter funktionieren.
+Nach Abwahl zeigt die Kopfzeile „—“. Für die neue Wahl alte Browserwerte
+nicht als Nachweis verwenden.
+
+```sh
+sudo bash ./kienzlefon-app-installieren.sh --status
+sudo bash ./kienzlefon-app-installieren.sh --pruefen
+sudo bash ./kienzlefon-app-installieren.sh --update
+```
+
+Die Vorprüfung mit Installationsplan bezieht sich auf den geplanten Schritt.
+Beim Einzelstart prüft sie den lokalen Bestand. Das Update prüft zusätzlich
+die vorbereiteten Programmdateien. Es erhält Praxiskennung, Inbox, Zugangsdaten,
+Schlüssel, Middleware- und Arbeitsplatzkonfiguration. Beim Formularempfang
+übernimmt es den Kanal-Konfigurationsblock, die OTP-Datenbankzuordnung und das
+Ziel des Formulars. Der reine SSH-Kanal behält seine Schlüssel und Berechtigungen.
+Ein vorhandener pausierter Timer bleibt pausiert. Nur ein fehlender Timer für
+die Rufnummernauflösung wird neu eingerichtet und aktiviert.
+
+Vor dem Eingriff prüft das Modul eine lokale Asterisk-Anlage unabhängig vom
+Workerzustand. Belegte oder nicht sicher feststellbare Kanäle führen bei
+erkannter Anlage zu Code 4. Das Modul ändert weder SIP noch Rufwege.
+
+### Wiederanlauf
+
+Vor dem ersten Dienststopp oder Austausch sichert das Modul die Programmdateien
+und die bisherigen Modulmetadaten unter `/var/backups/kienzlefon-app`. Ein
+privater Vermerk in `/var/lib/kienzle/.kienzlefon-app.update` hält fest, welche
+Sicherung und Dienstzustände für die Wiederherstellung gelten. Die Freigabe
+erfolgt erst nach Prüfung der Dateien, Zugriffsrechte, betroffenen Dienste und
+Übereinstimmung von Bestand und Statusdatei.
+
+Bei Fehlern stellt das Modul den Programmstand und die Dienstzustände wieder
+her. Nach einem harten Abbruch stoppen `--status` und `--pruefen` mit Code 4.
+Den Installer eigenständig mit `sudo bash ./kienzlefon-app-installieren.sh`
+aufrufen. Er prüft die Sicherung und führt zuerst die Wiederherstellung aus.
+Bei Code 5 den gewünschten Vorgang erneut beginnen. Bei Code 6 Sicherung und
+Vermerk aufbewahren und die Dateien sowie Dienstzustände manuell prüfen.
+Eine begonnene Abschaltung wird nach der Wiederherstellung erneut abgefragt.
+
+Die Programmsicherung ersetzt keine Sicherung der Nutzdaten und Datenbanken.
+Eine Einrichtung kann Systempakete, Konten, Gruppen oder Schlüssel angelegt
+haben. Diese werden bei einer Rücknahme der Programmdateien nicht gelöscht.
+
+Die bisherigen Standardaufrufe von `kienzlefon-app-update-v1.0.sh` im vollständigen
+Paket nutzen ebenfalls den Modulweg. Separate Skriptkopien, fremde Quellen
+und Sonderaufrufe etwa mit `--webroot` oder `--no-service` behalten ihren
+bisherigen Ablauf ohne Modulregister und automatischen Wiederanlauf.
 
 ## Voraussetzungen und Umfang
 
@@ -167,11 +238,10 @@ Laesst sich ein Dienst nach einem fehlgeschlagenen Neustart nicht mehr stoppen,
 wird keine Ruecksetzung unter laufenden Prozessen erzwungen. Bei unvollstaendiger
 Ruecksetzung werden Dienste nicht automatisch erneut gestartet.
 
-Der Austausch ist pro Datei atomar, aber keine stromausfallsichere Transaktion
-ueber alle Dateien und Dienste. Bei hartem Prozessabbruch oder Stromausfall
-den Dienstzustand und den vollstaendigen Dateisatz anhand des Manifests pruefen,
-bevor der Betrieb fortgesetzt wird. Die Programmsicherung ersetzt keine
-Datensicherung und setzt ein inzwischen migriertes Queue-Schema nicht zurueck.
+Der Austausch ist pro Datei atomar. Bei Sonderaufrufen außerhalb des Modulwegs
+nach einem harten Abbruch oder Stromausfall den Dienstzustand und den vollständigen
+Dateisatz anhand des Manifests prüfen. Ein inzwischen migriertes Queue-Schema
+wird durch die Programmsicherung nicht zurückgesetzt.
 
 ## Lokale Tests
 
@@ -179,12 +249,14 @@ Im Projektordner `ionos` ausführen.
 
 ```sh
 bash -n kienzlefon-app-update-v1.0.sh
+python3 -B -m unittest discover -s tests -p test_modul_1.py
 python3 tests/test_app_update.py
-python3 tests/test_app_package.py
 ```
 
 Die Tests verwenden temporaere Installationen und simulierte Dienste. Sie
 benoetigen weder Rootrechte noch Netzwerkzugriff und versenden keine SMS.
+Der zusätzliche Test `python3 tests/test_app_package.py` baut temporäre
+Archive und gehört zur Paketprüfung.
 
 ## Arbeitsplatztelefonie und T2med-Aktentreffer ab App 3.8
 
@@ -197,7 +269,7 @@ Der Rufnummerndienst ergänzt die Namensfelder auch bei bereits gespeicherten
 Treffern in der Inbox. Dazu gleicht er den Bestand einmal mit T2med ab und
 übernimmt die Felder nur für denselben Treffer.
 
-Die vollständige Arbeitsplatzanbindung benötigt Middleware 1.5.7 und deren eigene Zugänge für die Rufnummernsuche und die Bedienung. Der Middleware-Installer erzeugt die Schlüssel bei der App-Anbindung und installiert sie bei einer lokalen App für den Webdienst. Bei getrennter Installation die beiden privaten Begleitdateien mit den Endungen `.lookup` und `.workplace` über denselben geschützten Weg wie die App-Schlüsseldatei übertragen und zusammen per `--token-file` einrichten. Der bisherige Übersichtsschlüssel behält seinen Umfang.
+Die bisherige Arbeitsplatzanbindung ab Middleware 1.5.7 nutzt eigene Zugänge für die Rufnummernsuche und die Bedienung. Für [Gesprächssteuerung v2](INSTALLER.md) ist der Stand von Middleware 1.6.0 und Kienzlefon 3.0 vorgesehen. Der Middleware-Installer erzeugt die Schlüssel bei der App-Anbindung und installiert sie bei einer lokalen App für den Webdienst. Bei getrennter Installation die beiden privaten Begleitdateien mit den Endungen `.lookup` und `.workplace` über denselben geschützten Weg wie die App-Schlüsseldatei übertragen und zusammen per `--token-file` einrichten. Der bisherige Übersichtsschlüssel behält seinen Umfang.
 
 Erstinstallation und reguläres App-Update richten den Timer für offene Vorgänge
 ein. Vor dem Dateiaustausch hält der Updater einen laufenden Timer und dessen

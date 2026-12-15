@@ -1,15 +1,201 @@
 # Komponente kienzlefon-app
 
+## App 3.9.8 und Modulschnittstelle 1
+
+Das Modul kann allein oder über den Kienzle-Universalinstaller ab 1.13 laufen.
+Im vollständig entpackten Verzeichnis `kienzlefon-app` öffnet der erste Befehl
+das Menü. Die beiden anderen lesen ausschließlich den Zustand.
+
+```bash
+sudo bash ./kienzlefon-app-installieren.sh
+sudo bash ./kienzlefon-app-installieren.sh --status
+sudo bash ./kienzlefon-app-installieren.sh --pruefen
+```
+
+Der Modulstart benötigt Bash und Python ab 3.10. Die Installation setzt Linux
+mit systemd und den passenden Diensten für den jeweiligen Host voraus.
+Für die Praxis-App werden ein vorhandener PHP-Webdienst und PHP CLI ab 8.1
+benötigt, für den Quellkanal ein aktiver OpenSSH-Server. Details zur Vorbereitung
+und zur Übergabe der öffentlichen Schlüssel stehen weiter unten.
+
+Für eine Neuinstallation je Host genau **eine** Rolle wählen. Die Praxiskennung
+beginnt mit einem Kleinbuchstaben, enthält höchstens 29 Kleinbuchstaben, Ziffern
+oder Bindestriche und darf weder `root`, `state` noch `www-data` sein.
+
+| Rolle | Beispiel im Modulverzeichnis | Aktive Funktionen |
+|---|---|---|
+| Praxis mit Direktablage | `sudo bash ./kienzlefon-app-installieren.sh --installieren --rollenplan app --praxis muster` | `app` |
+| Praxis mit SSH-Abholung und Entschlüsselung | `sudo bash ./kienzlefon-app-installieren.sh --installieren --rollenplan app-abholer --praxis muster` | `app`, `abholer` |
+| SSH-Abrufkanal für Fon | `sudo bash ./kienzlefon-app-installieren.sh --installieren --rollenplan kanal --praxis muster` | `abrufkanal` |
+| Quellkanal mit verschlüsseltem Formularempfang | `sudo bash ./kienzlefon-app-installieren.sh --installieren --rollenplan formular --praxis muster` | `abrufkanal`, `formularempfang` |
+
+Eine vorhandene Installation sperrt die Neuinstallation. Bei gleicher Version
+öffnet `--konfigurieren` das Fachmenü. Die folgenden Beispiele zeigen die zwei
+möglichen Ergänzungen auf dem jeweiligen Host und den unabhängigen Updateaufruf.
+
+```bash
+sudo bash ./kienzlefon-app-installieren.sh --konfigurieren --rollenplan app-abholer --praxis muster
+sudo bash ./kienzlefon-app-installieren.sh --konfigurieren --rollenplan formular --praxis muster
+sudo bash ./kienzlefon-app-installieren.sh --update
+```
+
+Beim Ergänzen des Abholers bleiben Webdateien und Passwörter erhalten. Beim
+Ergänzen der Formulare bleibt der vorhandene SSH-Zugang bestehen. Ein kombinierter
+Plan darf Funktionen nur ergänzen. Im Einzelbetrieb verlangt der Wechsel zurück
+zu `app` oder `kanal` eine ausdrückliche Bestätigung der angezeigten Folgen.
+Enter oder Nein bricht vor der Umstellung ab. Ein Update nimmt keinen Rollenplan
+an und behält die vorhandenen Funktionen bei.
+
+### SSH-Zugang des Abholers
+
+Im Universalinstaller **4 – Bestehende Komponente konfigurieren → Kienzlefon-App → 2**
+wählen. Bei einer App mit Direktablage ergänzt dieser Menüpunkt den Abholer.
+Bei einem bereits eingerichteten Standardabholer zeigt er die Schlüssel erneut
+und prüft den Zugang. Ein laufender oder pausierter Dienst behält seinen Zustand.
+
+1. Bei der Einrichtung Quellhost, SSH-Abrufbenutzer und Port angeben. Beim erneuten
+   Prüfen liest der Installer diese Werte aus dem vorhandenen Abholskript.
+2. Schlüsselvorbereitung bestätigen. Vorhandene Paare werden geprüft und bleiben
+   erhalten. Fehlt das SSH-Schlüsselpaar, erzeugt der Installer ein Ed25519-Paar.
+   Für die Entschlüsselung verwendet er ein getrenntes RSA-Paar. Fehlt nur der
+   öffentliche Teil, wird er aus dem privaten Schlüssel abgeleitet. Bei fehlendem
+   privaten Teil eines vorhandenen Paars oder widersprüchlichen Schlüsseln
+   die ursprünglichen Dateien aus einer Sicherung wiederherstellen.
+3. Die angezeigte SSH-Zeile beim Abrufbenutzer auf dem Quellserver in
+   `authorized_keys` hinterlegen. Den öffentlichen RSA-Block an den Verschlüsseler
+   und gegebenenfalls den Formularempfang übergeben. Die privaten Dateien bleiben
+   auf dem Praxisserver. Der Dialog wartet während der Übergabe.
+4. Verbindung prüfen. Bei einem neuen Host den von OpenSSH angezeigten SHA256-
+   Fingerabdruck über einen unabhängigen Weg mit dem Quellserver vergleichen.
+   Bei einem Ed25519-Hostschlüssel kann die Administration am Quellserver
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` verwenden. Nur bei
+   Übereinstimmung mit `yes` bestätigen. Bei geändertem Hostschlüssel abbrechen
+   und die Ursache klären. Der Installer ersetzt keinen bekannten Hostschlüssel.
+5. Unter dem lokalen Abholkonto folgen eine zweite Anmeldung ohne Rückfragen
+   und die Prüfung der Zugriffsrechte auf die entfernte Inbox. Die Probe
+   liest keine Lieferungen und schreibt keine Testdateien auf den Quellserver.
+   Erst nach erfolgreicher Prüfung startet ein neuer Abholer. Bei Fehlern kann
+   die Prüfung wiederholt oder abgebrochen werden. Vorbereitete Schlüssel
+   bleiben für den nächsten Versuch erhalten.
+
+### Bestand und Vorprüfung
+
+`--status` schreibt bei Erfolg genau ein JSON-Objekt auf stdout. Diagnosen
+gehen an stderr. Ohne Installation lautet die Antwort
+`{"modul":"kienzlefon-app","version":null,"funktionen":{}}`.
+Der Installer liest im Standardaufbau die Webdateien unter `/var/www/html`,
+die Inbox unter `/srv/telepraxis/<praxis>`, die Abholer unter `/usr/local/bin`,
+deren systemd-Units sowie die SSH- und Formularinstallation.
+Auch ohne Statusdatei liefert eine vorhandene App ihre tatsächliche PHP-Version.
+Bei reinen Quellinstallationen belegt die installierte Moduldatei
+`/usr/local/lib/kienzlefon-app/modul.json` die Version. Bei einem älteren
+Abrufkanal ohne Versionsnachweis, mehreren uneindeutigen Quellkanälen oder einem
+widersprüchlichen Bestand stoppt die Erkennung mit Code 3. Vor einem Update
+den Bestand klären. Keine Ersatzversion in die Statusdatei eintragen.
+
+Nach bestandener Funktionsprüfung ersetzt der Installer
+`/var/lib/kienzle/kienzlefon-app.json` atomar mit Modus `0600`. Sie enthält nur
+Modulkennung, Version, Praxiskennung, Funktionszustände und Versionsregeln.
+Ein pausierter Dienst behält seine installierte Rolle.
+
+Ohne Plan prüft `--pruefen` die lokale Installation bzw. die allgemeinen
+Voraussetzungen. Im kombinierten Betrieb übergibt der Universalinstaller mit
+`KIENZLE_PLAN` den absoluten Pfad zum JSON-Plan. Das Modul liest den Plan für
+Vorprüfung und Aktion, vergleicht Schritt, Paketversion, Praxiskennung und Bestand
+und kontrolliert den aktuellen Zustand vor dem Eingriff erneut. Der Plan bleibt
+unverändert. Eigenständige Aufrufe benötigen diese Variable nicht.
+
+| Rückgabewert | Bedeutung |
+|---|---|
+| 0 | Erfolgreich abgeschlossen |
+| 1 | Allgemeiner Fehler |
+| 2 | Abbruch durch den Benutzer |
+| 3 | Fehlende Voraussetzung oder unklarer Bestand |
+| 4 | Vorübergehend belegt oder Wiederherstellung ausstehend |
+| 5 | Vorheriger Programmstand wiederhergestellt, erneut starten |
+| 6 | Wiederherstellung fehlgeschlagen, manuell prüfen |
+
+### Telefonie und Versionsregeln
+
+Keine der vier Rollen setzt lokal installierte Fax-, Fon- oder T2med-Module
+voraus. Die Anbindung kann auf getrennten Hosts liegen. Auch ein Betrieb ohne
+Telefonie, eine reine Asterisk-Anzeige und ältere Middleware mit eingeschränktem
+Funktionsumfang sind möglich. Deshalb sind `abhaengigkeiten` und
+`kompatibilitaet` in `modul.json` leer.
+
+## Telefonwahl ab 3.9.5
+
+Die App spricht ausschließlich mit der Middleware. Die vorhandene Konfiguration
+muss die richtige Anlagenkennung `pbx_id` und den privaten Basiszugang enthalten.
+Der Zusatzschlüssel `.workplace` ermöglicht die Telefonsteuerung. Die Suche
+verwendet `.lookup`. Alle Zugänge bleiben außerhalb des Webroots. Das private
+Telefonieverzeichnis für PDO SQLite muss für den App-Dienst beschreibbar sein.
+
+**Bestand umstellen.** Zuerst eine kompatible App bereitstellen. Die einmalige
+Freigabe der Verzeichniswahl erfolgt ausdrücklich im Fon-Webadmin ab 3.2.
+Im Installer der T2med-Middleware ab 1.8 unter `--konfigurieren` Punkt 4
+verwenden. Die App selbst löst diese Umstellung nicht aus. Sie erkennt den neuen
+Modus an `call_control_version=2` und `phone_selection=directory`. Nach der
+ersten Bestätigung merkt sie den Modus pro Anlage in `telefonie.sqlite`.
+Eine unterbrochene Verbindung löst keine Ersatzwahl über den Altmodus aus.
+
+**Telefonwahl.** Aktive Nummern aus Fon sind nach dem Abgleich direkt verfügbar.
+Das Telefon im Menü wählen oder ab 3.9.8 ein Lesezeichen mit einer Nebenstelle
+öffnen, etwa `telepraxis-app.php?benutzer=Julia&arbeitsplatz=300`. Die App
+prüft die Nummer im aktuellen Verzeichnis und lässt die Middleware die Wahl
+bestätigen. Ist dasselbe Telefon bereits bestätigt, bleibt die Sitzung erhalten.
+Fehlt die Nummer im Verzeichnis, bitte ein Telefon aus der Liste auswählen.
+Die Kopfzeile zeigt die Nummer oder „—“.
+Telefoniehinweise stehen im Telefoniebereich. Der Zugriff auf eine Nebenstelle
+erteilt keine Rechte für Normal oder ROT.
+
+**Benutzer.** App und Proxy unter demselben Web-Zugriffsschutz betreiben.
+Wenn der Webserver persönliche Konten authentifiziert, kann er PHP die stabile,
+eindeutige Konto-ID als `KIENZLEFON_AUTH_USER` übergeben. Ausschließlich
+serverseitige Werte verwenden. Der Proxy bildet ein anlagenspezifisches
+Pseudonym. Eine weitere Anmeldung übernimmt keine Wahl der alten Sitzung.
+Eine bewusste neue Wahl desselben Kontos ersetzt die vorige.
+Ohne diese Variable dient die PHP-Sitzung als Benutzergrenze. Mehrere Tabs
+teilen sie. Der frei eingegebene Bearbeitername ist kein Login. Auf gemeinsam
+genutzten Geräten vor dem Wechsel abwählen und getrennte Browserprofile oder
+persönliche Anmeldungen verwenden. Nach Sitzungsende erneut auswählen.
+Die gemeinsame Kontaktliste bleibt erhalten. Die Anrufliste ist je Anlage,
+Benutzer und Wahl getrennt.
+
+**Aktenaufruf.** Der Webserver muss dem App-Proxy die am jeweiligen Rechner in
+T2med eingestellte GDT-Nebenstelle als `KIENZLEFON_GDT_EXTENSION` übergeben.
+Die Variable muss aus einer vertrauenswürdigen serverseitigen Zuordnung stammen.
+Sie darf weder vom Browser gesteuert noch aus dem gewählten Telefon abgeleitet
+werden. Bei GDT-Ziel 201 und gewähltem Telefon 300
+geht die Akte an 201 und der Anruf beginnt an 300. Die App kann lokale Einstellungen
+des T2med-Programms nicht selbst auslesen. Ohne eindeutige GDT-Zuordnung bleibt
+die Telefonie nutzbar. Änderungen an der Zuordnung nach Neuladen prüfen.
+
+**Bisheriger Modus.** Bis zur Umstellung bleibt die vorhandene
+Arbeitsplatzkopplung erhalten. Bei abweichenden Kennungen wie `laptop` für
+300 ist im alten Verfahren die Zuordnung in `clients` erforderlich.
+`KIENZLEFON_WORKPLACE_ID` kann dort weiterhin als Vorgabe dienen.
+Die Rufgruppenschaltung behält in beiden Modi ihre eigene Bedienerkennung.
+
+Bei externer Middleware im Konfigurationsmenü den absoluten Pfad der geschützten
+Hauptschlüsseldatei angeben. Die Begleitdateien mit den Endungen `.lookup` und
+`.workplace` müssen daneben liegen. Die manuelle Eingabe eines einzelnen
+Schlüssels reicht nur für die Übersicht.
+Die Terminalprüfung bestätigt die Nebenstellenanzeige. Die Websitzung prüft die
+ausgewählte Nebenstelle mit `desk` und `own_phone`. Ohne Übereinstimmung bleibt
+die Gesprächssteuerung gesperrt. URL-Parameter und freie Browser-Header
+erteilen keine Gesprächsberechtigung.
+
 ## Paket bauen
 
 Im Projektordner `ionos` unter macOS oder Linux mit Bash und Python 3 ausführen. Das Ausgabeverzeichnis muss existieren.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.8.tar.gz
 ```
 
 Die Komponenten-ID und das oberste Archivverzeichnis heißen `kienzlefon-app`.
-Die Dateiliste in `scripts/pack.sh` wählt Programmdateien, Konfigurationsbeispiele, die Worker-Unit und die Installer-Anleitung direkt aus dem Arbeitsverzeichnis aus. Dazu zählen auch ungetrackte Programmdateien. Das neue Archiv ersetzt die Ausgabe erst nach erfolgreichem Packen.
+Die Positivliste `scripts/app-dateien.txt` bestimmt die Dateien aus dem Arbeitsverzeichnis einschließlich Manifest, Bash-Einstieg und Modulcode. Der Paketbau gleicht Liste, Manifest und App-Version ab. Das neue Archiv ersetzt die Ausgabe erst nach erfolgreichem Packen.
 
 ## Neuinstallation
 
@@ -20,12 +206,12 @@ Nach der Vergabe der Inbox-Gruppe startet das Zielsetup die laufenden Apache-, n
 Auf jedem beteiligten Linux-Host dieselbe Paketversion außerhalb des Webroots entpacken. Die folgenden Befehle verwenden beispielhaft `/opt/installer` als vorhandenes Entpackverzeichnis. `kanal1` durch den lokalen Zielbenutzer ersetzen und für beide Aufrufe auf dem App-Zielsystem beibehalten.
 
 ```bash
-sudo tar -xzf /absoluter/pfad/kienzlefon-app.tar.gz -C /opt/installer
+sudo tar -xzf /absoluter/pfad/kienzlefon-app-3.9.8.tar.gz -C /opt/installer
 PAKET=/opt/installer/kienzlefon-app
 ZIELBENUTZER=kanal1
 ```
 
-### Rolle im Modulmenü auswählen
+### Bisherige Einzelaufrufe und Rollenmenüs
 
 | Modul | Auswahl im Terminal | Option für Skripte |
 | --- | --- | --- |
@@ -85,7 +271,7 @@ Bei Auswahl 1 fragt der Installer zusätzlich nach dem RSA-Public-Key als vollst
 sudo bash "$PAKET/zielserver-vorbereiten-v1.8.sh" --with-fetch --user "$ZIELBENUTZER"
 ```
 
-Der Dialog fragt nach Quellhost, SSH-Benutzer des Quellkanals, Port und den zwei Adminpasswörtern. Er verwendet die in Schritt 1 vorbereiteten Schlüssel und installiert App, SMS-Bibliotheken, Telefonie-PHP, JavaScript, Schema, das kanalspezifische Fetch-Skript und daneben `telepraxis-audio-delivery.py`. Der Fetch-Dienst läuft als Zielbenutzer und verwendet SSH mit Hostschlüsselprüfung. Der geprüfte Hostschlüssel des Quellservers muss diesem Benutzer bekannt sein.
+Der Dialog fragt nach Quellhost, SSH-Benutzer des Quellkanals, Port und den zwei Adminpasswörtern. Er verwendet die in Schritt 1 vorbereiteten Schlüssel und prüft den [SSH-Zugang des Abholers](#ssh-zugang-des-abholers). Anschließend installiert er App, SMS-Bibliotheken, Telefonie-PHP, JavaScript, Schema, das kanalspezifische Fetch-Skript und daneben `telepraxis-audio-delivery.py`. Der Fetch-Dienst läuft als Zielbenutzer und verwendet SSH mit Hostschlüsselprüfung.
 
 Für die Schlüsselvorbereitung werden OpenSSL, OpenSSH-Client und util-linux (`runuser`, `flock`) benötigt. Für den Audio-Abholer installiert das Zielsetup unter Debian/Ubuntu auch `python3-cryptography`, `jq`, `openssl` und `openssh-client`. Auf anderen Systemen müssen diese Programme vor dem Start bereitstehen. Der Quellkanal braucht `sha256sum` sowie Schreibzugriff auf `.kienzlefon-ack/` unter seiner Liefer-Inbox. Die Kienzlefon-Quittungsverarbeitung benötigt dort Lese- und Löschrechte.
 
@@ -105,7 +291,7 @@ sudo bash "$PAKET/kienzlefon-app-update-v1.0.sh" --source-dir "$PAKET" --check &
 Der Standard-Webroot ist `/var/www/html`. Einen vorhandenen Worker erkennt der Updater unter `/opt/telepraxis-sms`. Bei abweichenden Pfaden beiden Befehlen dieselben Optionen `--webroot VERZEICHNIS`, `--worker-dir VERZEICHNIS` und gegebenenfalls `--web-service DIENST` und `--worker-service DIENST` mitgeben. Alle sechs Worker-Dateien einschließlich der drei Empfangsmodule gehören zu diesem Update. Der Prüflauf arbeitet ohne Dienständerung. Das Update startet nur zuvor aktive Dienste. [Details zu Erhalt, Sicherung und Rollback](APP-UPDATE.md)
 
 Der Updater erkennt vorhandene Kanal-Abholer unter `/usr/local/bin/telepraxis_fetch_and_decrypt_<kanal>.sh`. Bei abweichendem Installationsverzeichnis beiden Aufrufen `--fetch-dir VERZEICHNIS` mitgeben. Ein Ziel mit reiner Direktablage braucht keinen Abrufkanal.
-## Nebenstellenanzeige im Universalinstaller ab 1.9
+## Nebenstellenanzeige im bisherigen Universalinstaller ab 1.9
 
 Im Praxis-Rollenmenü unter **5** eine Telefoniequelle wählen. **Lokaler Asterisk** zeigt den Status numerischer PJSIP-Endpunkte an. Ein eigener Dienst liest die Anlage alle drei Sekunden und stellt dem Webserver einen Statusauszug bereit. **Externe T2med-Middleware** benötigt die private Basisadresse und den dort eingerichteten App-Dienstschlüssel. Auf der Middleware erlaubt `installer/install.sh --app-source-ip IP` die Quelladresse des App-Servers. **T2med hier installieren** verwendet das vollständige Middleware-Paket ab 1.5.2 und verbindet die lokale App. Die Prüfung verlangt eine echte Nebenstellenliste. Ein Browser ohne gespeicherte Telefonie-Einstellung übernimmt die aktivierte Anzeige beim Laden.
 

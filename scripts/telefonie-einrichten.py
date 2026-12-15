@@ -1,4 +1,4 @@
-"""Kienzlefon-App Telefonie-Setup 1.1 – externe Rufgruppenkopplung und bestehende Platzfreigaben übernehmen."""
+"""Telefonie-Setup 1.2 – Wechsel der Telefoniequelle nur nach ausdrücklicher Bestätigung."""
 import argparse
 import fcntl
 import getpass
@@ -8,6 +8,7 @@ import json
 import os
 import pwd
 import re
+import runpy
 import stat
 import subprocess
 import sys
@@ -79,6 +80,15 @@ def set_source(mode, config):
         candidate.flush()
         os.fchmod(candidate.fileno(), 0o644)
         count = check(candidate.name)
+        # A call may have started while credentials were entered or the remote test ran.
+        module = PACKAGE / "scripts/app_modul.py"
+        if module.is_file():
+            interface = runpy.run_path(str(module))
+            try:
+                interface["check_calls"]()
+            except interface["Problem"] as error:
+                print(str(error), file=sys.stderr)
+                raise SystemExit(error.code) from None
         atomic_file(CONFIG, Path(candidate.name).read_bytes(), 0o644)
     return count
 
@@ -98,7 +108,7 @@ def external_routing_policy(url, token):
     policy = {}
     if CONFIG.is_file():
         code = ("$c=require $argv[1]; echo json_encode(array_intersect_key($c, "
-                "array_flip(['clients','workplace_mode','pbx_id'])), JSON_THROW_ON_ERROR);")
+                "array_flip(['clients','workplace_mode','pbx_id','data_dir'])), JSON_THROW_ON_ERROR);")
         saved = subprocess.check_output(["runuser", "-u", "www-data", "--", "php", "-r", code, str(CONFIG)], timeout=5)
         policy = dict(json.loads(saved))
     target = urlsplit(url)
@@ -214,6 +224,25 @@ def local_asterisk():
         raise
 
 
+def confirm_change(mode):
+    if not CONFIG.exists():
+        return
+    was_local = b"// Kienzlefon Installer: asterisk" in CONFIG.read_bytes().splitlines()[:2]
+    if was_local and mode == "asterisk":
+        return
+    before = ("Lokale Nebenstellenanzeige und ihr Statusdienst werden abgeschaltet."
+              if was_local
+              else "Die bisherige Middleware-Verbindung wird ersetzt. Wahl, Vermittlung, Rufgruppen "
+                   "und Patientenzuordnung können damit entfallen.")
+    after = "lokale Anzeige ohne Gesprächssteuerung" if mode == "asterisk" else "externe Middleware"
+    try:
+        ok = input(f"{before} Umstellen auf {after}? [j/N] ").strip().lower() in ("j", "ja")
+    except EOFError:
+        ok = False
+    if not ok:
+        raise SystemExit(2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("asterisk", "extern", "pruefen"))
@@ -226,6 +255,7 @@ def main():
         return check()
     with open("/run/kienzlefon-app-telephony.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        confirm_change(args.mode)
         root_directory(DIRECTORY)
         if args.mode == "asterisk":
             return local_asterisk()
@@ -239,5 +269,6 @@ def main():
 if __name__ == "__main__":
     try:
         print(f"Nebenstellenanzeige geprüft: {main()} Nebenstellen.")
+        print("Gesprächssteuerung v2 erfordert zusätzlich die Bestätigung des eigenen Telefons in der Websitzung.")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         raise SystemExit(str(error)) from None

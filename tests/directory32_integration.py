@@ -1,0 +1,211 @@
+"""App 3.9.8 → T2med 1.8 → Fon 3.2, loopback only, synthetic calls.
+Point PYTHONPATH to the middleware tests/integration and KIENZLEFON_SOURCE to Fon.
+"""
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import time
+import unittest
+from urllib.error import HTTPError
+from urllib.request import build_opener, HTTPCookieProcessor, Request
+
+import test_directory32 as contract
+
+APP = Path(os.environ.get("KIENZLEFON_APP_TEST_ROOT", Path(__file__).resolve().parents[1]))
+
+
+class AppDirectory(unittest.TestCase):
+    # Reuse the call/bridge scenarios but drive practice requests through PHP.
+    for name in ("phone_key", "stop", "event", "bridge", "incoming", "desk", "setup_link", "start",
+                 "test_group_blind", "test_attended", "test_both_directions", "test_busy",
+                 "test_session_and_ownership", "test_read_only_and_reconnect", "test_install_new_phone_in_fon_only_and_replace",
+                 "test_stale_revision_and_known_external_number"):
+        locals()[name] = getattr(contract.DirectoryMode, name)
+
+    def setUp(self):
+        self.browsers = {}
+        self.proxy = None
+        contract.DirectoryMode.setUp(self)
+
+    def launch(self):
+        self.settings = self.root / "app-proxy.php"
+        self.configure()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            host = "127.0.0.1:" + str(sock.getsockname()[1])
+        self.origin = "http://" + host
+        self.proxy = subprocess.Popen(
+            ["php", "-d", "opcache.enable_cli=0", "-d", "session.save_path=" + str(self.root), "-S", host, "-t", str(APP)],
+            env=dict(os.environ, KIENZLEFON_TELEPHONY_CONFIG=str(self.settings)),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.proxy.wait, 5)
+        self.addCleanup(self.proxy.terminate)
+
+    def configure(self, gdt="", user=""):
+        self.settings.write_text("<?php $_SERVER['KIENZLEFON_WORKPLACE_ID']='laptop'; "
+            "$_SERVER['KIENZLEFON_AUTH_USER']='" + user + "'; "
+            "$_SERVER['KIENZLEFON_GDT_EXTENSION']='" + gdt + "'; return ['enabled'=>true,'pbx_id'=>'praxis',"
+            "'middleware_url'=>'" + self.url + "','token_file'=>__DIR__.'/app','data_dir'=>__DIR__,"
+            "'clients'=>[['id'=>'laptop','label'=>'Alt','extension'=>'300']]];")
+
+    def fetch(self, who, action, body=None):
+        self.calls.synced = time.monotonic()
+        if self.proxy is None:
+            self.launch()
+        if who not in self.browsers:
+            self.browsers[who] = [build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar())), None]
+            def init():
+                try:
+                    self.browsers[who][1] = self.fetch(who, "bootstrap")[1]["csrf_token"]
+                    return True
+                except OSError:
+                    return False
+            contract.wait_for(init)
+        browser, csrf = self.browsers[who]
+        headers = {"Origin":self.origin, "X-Kienzlefon-User":"a"*64, "X-Kienzlefon-Selection":"b"*64,
+                   "X-Kienzlefon-Pbx-Id":"other", "X-Kienzlefon-Workplace":"forged", "X-Kienzlefon-GDT-Extension":"201"}
+        if body is not None:
+            headers.update({"Content-Type":"application/json","X-Kienzlefon-CSRF":csrf})
+        req = Request(self.origin+"/telepraxis-telephony.php?action="+action,headers=headers,
+                      data=None if body is None else json.dumps(body).encode())
+        try:
+            response = browser.open(req, timeout=12)
+        except HTTPError as err:
+            response = err
+        with response:
+            data = response.read().decode()
+            status = response.status
+        for secret in [self.mobile,*self.tokens.values(),'"selection"', '"session"', '"instance_id"', '"_owner"']:
+            self.assertNotIn(secret, data)
+        return status, json.loads(data)
+
+    def raw(self, action, body, who="laptop", selection="", **extra):
+        if action == "desk" and isinstance(selection, int):
+            return self.fetch(who,action,dict(body,phone_revision=selection))
+        return contract.DirectoryMode.raw(self, action, body, who, selection, **extra)
+
+    def choose(self, who, extension):
+        status,cap = self.fetch(who,"capabilities",{"abfrage":"telefonie","phone_extension":"987"})
+        self.assertEqual(status,200,cap)
+        self.assertEqual(cap['phone_selection'],'directory')
+        status,result = self.fetch(who,"select-phone",dict(extension=extension,phone_revision=cap["phone_revision"]))
+        self.assertEqual(status,200,result)
+        self.assertEqual(result["extension"],extension)
+        self.choices[who] = (extension,result["phone_revision"])
+        return result
+
+    def api(self, action, body=None, seat="laptop", auth="app.workplace", **kwargs):
+        if not auth:
+            if action == "telephony/overview":
+                return self.fetch("observer","status")
+            return contract.base.CallsV2.api(self,action,body,seat,auth,**kwargs)
+        ext, revision = self.choices[seat]
+        data = dict(body or {})
+        self.assertEqual(data.pop("client_id",seat),seat)
+        return self.fetch(seat,"call-request" if action=="request" else action,dict(data,extension=ext,phone_revision=revision))
+
+    def test_lost_reply(self):
+        self.lose = True
+        key = contract.new_id()
+        status,job = self.api("dial",dict(target_type="external",target="02331999999",request_id=key))
+        self.assertEqual((status,job.get("state")),(200,"unknown"),job)
+        self.start()
+        self.assertEqual(self.desk()["requests"][0]["state"],"accepted")
+        status,ack=self.api("request", {"request_id":key})
+        self.assertEqual((status,ack.get("state"),ack.get("request_id")),(200,"accepted",key),ack)
+        self.assertEqual(len([r for r in self.routes if r[0]=="POST"]),1)
+        self.assertEqual(len(self.actions),1)
+
+    def test_isolated_history_tabs_and_gdt(self):
+        old = self.choices['laptop'][1]
+        patient = dict(number="0233198877",patient_number=123,request_id=contract.new_id())
+        self.assertEqual(self.api("patient",patient)[1]["error"]["code"], "gdt_unassigned")
+        request = dict(target_type="external", target="02331999999", request_id=contract.new_id())
+        status,job = self.api("dial",request)
+        self.assertEqual(status,200)
+        # Active calls are not redial entries until the leg has ended.
+        self.calls.event(dict(event="OriginateResponse",channelid="kf3-"+job["call_id"],response="Failure",reason="3"))
+        self.assertEqual(len(self.api("history")[1]["entries"]),1)
+        self.assertEqual(self.api("history",seat="second")[1]["entries"],[])
+        self.assertEqual(self.fetch("laptop","capabilities",{})[1]["phone_revision"],old)
+        self.choose("laptop","201")
+        self.choose("laptop","300")
+        self.assertEqual(self.fetch("laptop","dial",dict(request,extension="300",phone_revision=old))[0],409)
+        self.assertEqual(len(self.actions),1)
+        self.assertEqual(self.api("history")[1]["entries"],[])
+        self.config["clients"] = {"laptop":dict(label="GDT",extension="201",directory="gdt201")}
+        self.config["telephony"]["extensions"] = {"201":"Empfang"}
+        (self.root/"gdt"/"gdt201").mkdir(parents=True)
+        self.start()
+        self.configure("201")
+        self.assertEqual(self.api("patient",patient)[0],200)
+        self.assertTrue((self.root/"gdt"/"gdt201"/"AUFRUFi.gdt").is_file())
+        self.assertEqual(self.desk()["extension"],"300")
+        status,cap=self.api("release-phone")
+        self.assertEqual((status,cap["phone_bound"]),(200,False))
+        self.assertTrue(cap["gdt_available"])
+        self.assertEqual(self.api("desk")[0],409)
+        self.assertEqual(self.desk("second")["extension"],"300")
+
+    def test_routing_is_independent_of_revoked_directory_access(self):
+        def routing():
+            return self.fetch("second","routing-access")[1]["client_id"]
+        self.assertEqual(routing(),"laptop")
+        self.choose("second","201")
+        self.assertEqual(routing(),"laptop")
+        cfg = self.fon.config
+        row, = self.fon.links.overview(cfg)
+        self.fon.links.administer(cfg,"approve",self.installation,row["revision"],
+                                  self.scopes,row["clients"],directory_allowed=False)
+        contract.wait_for(lambda: not self.raw("capabilities",dict(abfrage="telefonie"))[1].get("permissions"))
+        self.assertEqual(self.api("desk",seat="second")[0],403)
+        self.assertEqual(self.api("dial",dict(target_type="internal",target="300",request_id=contract.new_id()),seat="second")[0],409)
+        self.assertEqual(routing(),"laptop")
+        self.assertEqual(self.actions,[])
+
+    def test_authenticated_account_switch_and_second_login(self):
+        self.configure(user="user1")
+        self.assertEqual(self.api("desk")[0],409)
+        self.choose("laptop","300")
+        self.assertIsNone(self.fetch("new","capabilities",{})[1]["extension"])
+        self.assertEqual(self.desk()["extension"],"300")
+        self.choose("new","201")
+        self.assertEqual(self.api("desk")[1]["error"]["code"],"selection_changed")
+        self.assertEqual(self.desk("new")["extension"],"201")
+        self.configure(user="user2")
+        self.assertIsNone(self.fetch("new","capabilities",{})[1]["extension"])
+        self.assertEqual(self.api("desk",seat="new")[0],409)
+        self.assertEqual(self.actions,[])
+
+    def test_gdt_without_phone_and_ambiguous_route(self):
+        self.configure("201")
+        self.config["clients"] = {"laptop":dict(label="GDT",extension="201",directory="gdt201")}
+        self.config["telephony"]["extensions"] = {"201":"Empfang"}
+        (self.root/"gdt"/"gdt201").mkdir(parents=True)
+        self.start()
+        cap = self.fetch("third","capabilities",{})[1]
+        self.assertFalse(cap["phone_bound"])
+        self.assertTrue(cap["gdt_available"])
+        data = dict(number="0233198877",patient_number=123,request_id=contract.new_id(),phone_revision=cap["phone_revision"])
+        self.assertEqual(self.fetch("third","patient",data)[1]["gdt_extension"],"201")
+        self.config["clients"]["other"] = dict(label="GDT2",extension="201",directory="gdt2")
+        self.config["app_access"]["allowed_clients"].append("other")
+        self.start()
+        self.assertEqual(self.fetch("third","patient",dict(data,request_id=contract.new_id()))[1]["error"]["code"],"gdt_ambiguous")
+        self.assertEqual(self.desk()["extension"],"300")
+
+    def test_reconnect_after_interruption(self):
+        self.plant.connected = False
+        contract.wait_for(lambda: not self.raw("capabilities",dict(abfrage="telefonie"))[1]["directory_available"])
+        self.assertEqual(self.api("desk")[0],503)
+        self.plant.connected = True
+        contract.wait_for(lambda: self.raw("capabilities",dict(abfrage="telefonie"))[1]["directory_available"])
+        self.assertEqual(self.desk()["extension"],"300")
+        self.assertEqual(self.actions,[])
+
+
+if __name__ == "__main__":
+    unittest.main()

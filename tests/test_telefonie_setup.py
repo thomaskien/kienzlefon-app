@@ -22,6 +22,21 @@ def module(name):
 
 
 class LocalTelephony(unittest.TestCase):
+    def test_existing_phone_source_requires_explicit_consent_to_switch(self):
+        setup = module("telefonie-einrichten")
+        with tempfile.TemporaryDirectory() as tmp:
+            setup.CONFIG = Path(tmp) / "config.php"
+            for old, new in (("asterisk", "extern"), ("extern", "asterisk"), ("extern", "extern")):
+                before = setup.config_bytes(old, {})
+                setup.CONFIG.write_bytes(before)
+                for answer in ("", "nein"):
+                    with patch("builtins.input", return_value=answer), self.assertRaises(SystemExit) as failure:
+                        setup.confirm_change(new)
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertEqual(setup.CONFIG.read_bytes(), before)
+                with patch("builtins.input", return_value="ja"):
+                    setup.confirm_change(new)
+
     def test_actual_proxy_contract_and_stale_snapshot(self):
         collector = module("asterisk-nebenstellen")
         setup = module("telefonie-einrichten")

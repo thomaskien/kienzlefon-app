@@ -9,6 +9,55 @@ const net = require('node:net');
 const http = require('node:http');
 const { randomBytes } = require('node:crypto');
 
+async function checkCallNotices(browser, site, base) {
+    const page = await browser.newPage();
+    await page.route(base, route => route.fulfill({ contentType:'text/html', body:`
+        <input type="checkbox"><details><summary>Telefon</summary><div data-nst-list></div></details>
+        <dialog id="phone-sheet"></dialog><div id="telephony-calls"></div>` }));
+    await page.goto(base);
+    await page.clock.install({time:new Date('2026-01-01T10:00:00Z')});
+    await page.clock.pauseAt(new Date('2026-01-01T10:01:00Z'));
+    await page.addScriptTag({path:path.join(site, 'telepraxis-telephony.js')});
+    await page.evaluate(() => {
+        localStorage.setItem('kienzlefon_telephony_enabled', '1');
+        const phone = new KienzlefonTelephony(document.querySelector('input'), document.querySelector('details'),
+            () => '201', null, null, null, (node, html) => { node.innerHTML = html; });
+        phone.version = 2;
+        phone.station = '201';
+        phone.desk = {client_id:'201', calls:[], outgoing:[
+            {call_id:'c1',request_id:'d1',number:'201',phase:'failed',reason:'busy',created_at:'2026-01-01T09:59:00Z'}
+        ], transfers:[
+            {transfer_id:'t1',target:'202',phase:'target_connected'},
+            {transfer_id:'t2',target:'203',phase:'returned'},
+            {transfer_id:'t3',target:'204',phase:'consulting',mode:'attended',can_cancel:true,allowed_actions:['cancel']}
+        ]};
+        // Keep the synthetic desk fresh while the app repaints the same results.
+        phone.paint = () => { phone.deskAt = performance.now(); phone.paintCalls(); };
+        phone.paint();
+        window.testPhone = phone;
+    });
+    const close = page.getByRole('button', {name:'Meldung schließen'});
+    assert.equal(await close.count(), 3);
+    await page.locator('.call-bubble').filter({hasText:'203'}).locator('[data-dismiss]').evaluate(b => b.click());
+    await page.clock.runFor(29999);
+    assert.equal(await close.count(), 2);
+    assert.equal(await page.getByText('Zurück beim Anrufer').count(), 0);
+    await page.clock.runFor(1);
+    assert.equal(await close.count(), 0);
+    await page.clock.runFor(2000);
+    assert.equal(await page.locator('.call-bubble').count(), 1);
+    assert.equal(await page.locator('[data-control=cancel]').isEnabled(), true);
+    await page.evaluate(() => {
+        testPhone.desk.transfers[2].phase = 'failed';
+        testPhone.desk.transfers[2].can_cancel = false;
+        testPhone.paint();
+    });
+    assert.equal(await close.count(), 1);
+    await page.clock.runFor(30000);
+    assert.equal(await page.locator('.call-bubble').count(), 0);
+    await page.close();
+}
+
 (async () => {
     const root = path.resolve(__dirname, '..');
     const site = fs.mkdtempSync(path.join(os.tmpdir(), 'kienzlefon-v36-'));
@@ -49,6 +98,10 @@ const { randomBytes } = require('node:crypto');
         let commands = [], confirm = false, lookups = [], answered = false;
         let paired = false, normal203 = true, revision203 = 17;
         let checkExtensionLayout = false;
+        let deskV2 = null, loseResponse = false, lastLookupId = null;
+        let directory=false, stamp, selected=null, selections=0, releases=0, deskFailure=false;
+        let refuseSelection=false, refused=0;
+        let binding = null, overviewDown = false, deskReads = 0;
         middleware = http.createServer(async (req, res) => {
             res.setHeader('Content-Type', 'application/json');
             if (req.url?.startsWith('/api/v1/practice/')) {
@@ -56,6 +109,93 @@ const { randomBytes } = require('node:crypto');
                 if (req.headers.authorization !== 'Bearer '+(action==='lookup'?lookupToken:deskToken)) {res.writeHead(401).end('{}');return;}
                 const chunks=[]; for await (const chunk of req) chunks.push(chunk);
                 const input=JSON.parse(Buffer.concat(chunks));
+                const chosen=req.headers['x-kienzlefon-workplace'];
+                if (directory && action!=='lookup') {
+                    assert.equal(chosen,undefined);
+                    assert.equal(input.client_id,undefined);
+                    if (action!=='capabilities' || input.extension) {
+                        assert.equal(req.headers['x-kienzlefon-pbx-id'],'praxis-a');
+                        assert.match(req.headers['x-kienzlefon-user'],/^[0-9a-f]{64}$/);
+                    }
+                    if (action==='select-phone') {
+                        if (refuseSelection) {
+                            refused++;
+                            return res.writeHead(409).end(JSON.stringify({error:{code:'phone_removed'}}));
+                        }
+                        selected=input.extension;
+                        selections++;
+                        stamp=randomBytes(32).toString('hex');
+                    } else if (input.extension) {
+                        assert.equal(req.headers['x-kienzlefon-selection'],stamp);
+                        assert.equal(input.extension,selected);
+                    }
+                    if (action==='release-phone') {selected=null; releases++;}
+                    if (['select-phone','release-phone','capabilities'].includes(action)) {
+                        const ext=action==='capabilities' ? input.extension || null : selected;
+                        return res.end(JSON.stringify({call_control_version:2,phone_selection:'directory',extension:ext,
+                            directory_available:true,phone_bound:!!ext,desk_available:!!ext,reason_code:ext ? null : 'phone_unselected',
+                            permissions:['read','dial','transfer'],gdt_available:false,gdt_reason_code:'gdt_unassigned',
+                            ...(action==='select-phone'?{selection:stamp}:{})}));
+                    }
+                    if (action==='desk') {
+                        if (deskFailure) return res.writeHead(503).end(JSON.stringify({error:{code:'state_unavailable'}}));
+                        const extensions=deskV2.extensions.map(e=>({...e,own_phone:e.id===selected,
+                            click_to_dial_source:e.id===selected,transfer_target:e.id!==selected,dial:e.id!==selected}));
+                        return res.end(JSON.stringify({...deskV2,client_id:undefined,extension:selected,extensions}));
+                    }
+                    workOrders.push(input);
+                    return res.end(JSON.stringify({request_id:input.request_id,extension:selected,state:'accepted'}));
+                }
+                if (deskV2 && ['201','300'].includes(chosen)) {
+                    assert.equal(req.headers['x-kienzlefon-pbx-id'],'praxis-a');
+                    if (action==='capabilities') {
+                        assert.deepEqual(input,{abfrage:'telefonie'});
+                        res.end(JSON.stringify({call_control_version:2,directory_available:true,workplace_bound:true,desk_available:true,reason_code:null}));
+                        return;
+                    }
+                    assert.equal(input.client_id,chosen);
+                    assert.equal(input.phone_extension,undefined);
+                    if (action==='desk') {
+                        const extensions=deskV2.extensions.map(e=>({...e,own_phone:e.id===chosen,
+                            click_to_dial_source:e.id===chosen,transfer_target:e.id!==chosen,dial:e.id!==chosen}));
+                        // A pending desk or contacts poll may arrive after removal.
+                        const own=extensions.find(e=>e.own_phone);
+                        if (!own) return res.writeHead(403).end(JSON.stringify({error:{code:'client_forbidden'}}));
+                        res.end(JSON.stringify({...deskV2,client_id:chosen,extension:chosen,
+                            label:own.label,extensions}));
+                        return;
+                    }
+                    workOrders.push(input);
+                    res.end(JSON.stringify({request_id:input.request_id,state:'accepted'}));
+                    return;
+                }
+                if (action==='capabilities') {
+                    assert.deepEqual(input,{abfrage:'telefonie'});
+                    if (deskV2 && chosen === undefined) {
+                        res.end(JSON.stringify({call_control_version:2,directory_available:true,workplace_bound:false,
+                            desk_available:false,reason_code:'workplace_unassigned'}));
+                        return;
+                    }
+                    if (deskV2) {
+                        const unbound=binding?.reason_code==='workplace_unassigned';
+                        assert.equal(req.headers['x-kienzlefon-pbx-id'],unbound ? undefined : 'praxis-a');
+                        assert.equal(req.headers['x-kienzlefon-workplace'],unbound ? undefined : 'laptop');
+                        res.end(JSON.stringify({call_control_version:2,...binding}));
+                    }
+                    else res.writeHead(400).end(JSON.stringify({error:{code:'unknown_client'}}));
+                    return;
+                }
+                if (deskV2 && action!=='lookup') {
+                    assert.equal(req.headers['x-kienzlefon-pbx-id'],'praxis-a');
+                    assert.equal(req.headers['x-kienzlefon-workplace'],'laptop');
+                    assert.equal(input.client_id,'laptop');
+                    if (action==='desk') { deskReads++; res.end(JSON.stringify(deskV2)); return; }
+                    if (action==='request') lastLookupId=input.request_id;
+                    else workOrders.push(input);
+                    if (loseResponse) { loseResponse=false; res.writeHead(503).end('{}'); return; }
+                    res.end(JSON.stringify({request_id:input.request_id,state:'accepted'}));
+                    return;
+                }
                 if (action==='lookup') {
                     if (input.abfrage === 'namensfelder') { res.end(JSON.stringify({namensfelder:true})); return; }
                     lookupNumbers.push(input.number);
@@ -85,6 +225,9 @@ const { randomBytes } = require('node:crypto');
                 return;
             }
             if (req.url === '/api/v1/telephony/overview') {
+                assert.equal(req.headers['x-kienzlefon-workplace'],undefined);
+                assert.equal(req.headers['x-kienzlefon-pbx-id'],undefined);
+                if (overviewDown) { res.writeHead(503).end('{}'); return; }
                 const overview = fixture(overviewName);
                 overview.ai_enabled=aiEnabled;
                 if (aiEnabled) overview.live_counters.ai=0;
@@ -113,6 +256,7 @@ const { randomBytes } = require('node:crypto');
                         state_age_ms: id === '987654321012' ? 9999 : 0,
                     }));
                 }
+                if (deskV2) overview.extensions=deskV2.extensions.map(e=>({...overview.extensions[0],id:e.id,label:e.label,state:'idle',state_age_ms:0}));
                 overview.internal_channel = 'server-side-details';
                 res.end(JSON.stringify(overview));
                 return;
@@ -148,14 +292,14 @@ const { randomBytes } = require('node:crypto');
         const configFile = path.join(config, 'telephony-config.php');
         fs.writeFileSync(configFile, `<?php return ['enabled' => true,
             'middleware_url' => 'http://127.0.0.1:${middleware.address().port}',
-            'token_file' => __DIR__ . '/token',
+            'token_file' => __DIR__ . '/token', 'data_dir' => __DIR__,
             'clients' => [['id' => 'empfang-1', 'label' => 'Empfang 1', 'extension' => '201']]];`);
         // Ask the OS for a loopback port, then start the temporary PHP server.
         const allocator = net.createServer();
         await new Promise((resolve, reject) => { allocator.once('error', reject); allocator.listen(0, '127.0.0.1', resolve); });
         const port = allocator.address().port;
         await new Promise(resolve => allocator.close(resolve));
-        server = spawn('php', ['-d', 'opcache.enable=0', '-d', `session.save_path=${path.join(site, 'sessions')}`, '-S', `127.0.0.1:${port}`, '-t', site], {env: {...process.env, KIENZLEFON_TELEPHONY_CONFIG: configFile}, stdio: ['ignore', 'ignore', 'pipe']});
+        server = spawn('php', ['-d', 'opcache.enable=0', '-d', `session.save_path=${path.join(site, 'sessions')}`, '-S', `127.0.0.1:${port}`, '-t', site], {env: {...process.env, KIENZLEFON_TELEPHONY_CONFIG: configFile, KIENZLEFON_WORKPLACE_ID:'laptop'}, stdio: ['ignore', 'ignore', 'pipe']});
         let serverErrors = '';
         server.stderr.on('data', data => { serverErrors += data; });
         const base = `http://127.0.0.1:${port}/telepraxis-app.php`;
@@ -165,6 +309,7 @@ const { randomBytes } = require('node:crypto');
             await new Promise(resolve => setTimeout(resolve, 50));
         }
         browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {});
+        await checkCallNotices(browser, site, base);
         const context = await browser.newContext({viewport: {width: 1600, height: 1000}, permissions: ['clipboard-read', 'clipboard-write']});
         const errors = [], external = [];
         await context.route('**/*', route => {
@@ -257,9 +402,13 @@ const { randomBytes } = require('node:crypto');
         const editor = page.locator('#left-column textarea[data-comment-input]');
         await editor.fill('Unfertiger Kommentar');
         await editor.evaluate(el => el.setSelectionRange(2, 7));
+        await page.evaluate(()=>{
+            window.stableNodes=[document.activeElement,...document.querySelectorAll('#header-summary > *,#left-column article,#middle-body article')];
+        });
         await page.waitForResponse(r => r.url().includes('ajax=list'));
         await page.waitForFunction(() => document.activeElement?.matches('[data-comment-input]') && document.activeElement.value === 'Unfertiger Kommentar');
         assert.deepEqual(await editor.evaluate(el => [el.selectionStart, el.selectionEnd]), [2, 7]);
+        assert.ok(await page.evaluate(()=>stableNodes.every(n=>n.isConnected)), 'Polling erhält die vorhandenen Felder und die Kopfzeile');
         // New and completed table UI continues working, with a compact record link.
         await page.locator('[data-view-target="middle"][data-view-mode="table"]').click();
         assert.equal(await page.locator('#middle-body .patient-hit').count(), 2);
@@ -273,7 +422,7 @@ const { randomBytes } = require('node:crypto');
         assert.equal(await page.locator('label[for="workplace-input-menu"]').textContent(), 'Telefon');
         assert.equal(await page.locator('label[for="workplace-input-setup"]').textContent(), 'Telefon');
         assert.match(await page.locator('.menu-heading').first().textContent(), /Benutzer und Telefon/);
-        assert.match(await page.locator('[data-summary-key="platz"]').textContent(), /Telefon:\s*empfang-1/);
+        assert.match(await page.locator('[data-summary-key="platz"]').textContent(), /Telefon:\s*(201|—)$/);
         const fullBookmark = new URL(await page.evaluate(() => navigator.clipboard.readText()));
         assert.equal(fullBookmark.searchParams.get('benutzer'), 'Julia');
         assert.equal(fullBookmark.searchParams.get('arbeitsplatz'), 'empfang-1');
@@ -704,6 +853,463 @@ const { randomBytes } = require('node:crypto');
         await page.keyboard.press('Space');
         assert.equal(await selectedBox.isChecked(),true);
 
+        // Keyboard selection of whole cards, independent of checkboxes in the table.
+        fs.writeFileSync(path.join(site,'inbox','key-first.json'), JSON.stringify(inputRecord));
+        fs.writeFileSync(path.join(site,'inbox','key-second.json'), JSON.stringify(inputRecord));
+        await page.locator('[data-view-target="middle"][data-view-mode="cards"]').click();
+        await page.locator('#middle-body [data-entry-file="key-second.json"]').waitFor();
+        await page.locator('.middle-column .area-open').focus();
+        await page.keyboard.press('Enter');
+        const newCards = page.locator('#middle-body .middle-grid .card');
+        const focusFile = () => page.evaluate(() => document.activeElement.dataset.entryFile);
+        const firstFile = await newCards.first().getAttribute('data-entry-file');
+        assert.equal(await focusFile(),firstFile);
+        const firstCheck = newCards.first().locator('[data-select-file]');
+        if (!await firstCheck.isChecked()) await page.keyboard.press('Space');
+        await page.keyboard.press('ArrowRight');
+        const secondFile = await focusFile();
+        assert.equal(secondFile,await newCards.nth(1).getAttribute('data-entry-file'));
+        await page.keyboard.press('Space');
+        await page.waitForResponse(r => r.url().includes('ajax=list'));
+        assert.equal(await focusFile(),secondFile);
+        assert.equal(await firstCheck.isChecked(),true);
+        await page.keyboard.press('Enter');
+        await page.locator(`#left-column [data-entry-file="${secondFile}"]`).waitFor();
+        assert.equal(await firstCheck.isChecked(),true);
+        assert.equal(await newCards.first().getAttribute('data-entry-file'),firstFile);
+
+        // The v2 desk comes from the authenticated server, even with a conflicting bookmark.
+        const pairedConfig=legacyConfig.replace("'enabled' => true", "'enabled' => true, 'pbx_id'=>'praxis-a'");
+        fs.writeFileSync(configFile, pairedConfig);
+        const incomingId = '578f32bd-e461-531c-80cf-418f19c98bef';
+        const transferId = 'c29b19b7-03aa-41c5-9851-bb926b82c45c';
+        deskV2 = {call_control_version:2,client_id:'laptop',available:true,extension:'300',label:'Hausbesuch',
+            pbx_epoch:'183355e4-ee63-4bef-8179-13958c4dedf8',event_seq:1,calls:[],transfers:[],outgoing:[],requests:[],events:[],
+            extensions:Array.from({length:11},(_,i)=>({id:String(201+i),label:'Zimmer '+(i+1),own_phone:false,
+                click_to_dial_source:false,transfer_target:true,dial:true,state:'idle'}))};
+        deskV2.extensions.push({id:'300',label:'Hausbesuch',own_phone:true,state:'idle',click_to_dial_source:true,dial:false,transfer_target:false});
+        // A missing binding must not hide an otherwise current overview or use the bookmark as a phone.
+        fs.writeFileSync(configFile, pairedConfig.replace('<?php return', "<?php $_SERVER['KIENZLEFON_WORKPLACE_ID']=''; return")
+            .replace(/'clients' => \[\[.*?\]\]/,"'clients' => []"));
+        binding={directory_available:true,workplace_bound:false,desk_available:false,reason_code:'workplace_unassigned'};
+        await ready(base+'?benutzer=Test&arbeitsplatz=forged');
+        await page.getByText('Kein Telefon zugeordnet.').waitFor();
+        await page.keyboard.press('t');
+        await page.locator('[data-state=idle] [data-dial="300"]:disabled').waitFor();
+        assert.equal(await page.locator('#workplace-input-menu').inputValue(),'');
+        assert.equal(await page.locator('select#workplace-input-setup').isVisible(),true);
+        assert.equal(await page.locator('.telephony-tools').count(),0);
+        assert.equal(await announce.locator('[data-patient="57"]').isDisabled(),true);
+        assert.equal(await page.locator('[data-workplace-dial]:enabled').count(),0);
+        for (const key of ['w','v','x','1']) await page.keyboard.press(key);
+        assert.equal(await page.locator('#phone-sheet').isVisible(),false);
+        assert.equal(deskReads,0);
+        overviewDown=true;
+        await page.locator('[data-state=unknown] [data-dial="300"]').waitFor();
+        assert.equal(await page.locator('[data-state=idle]').count(),0);
+        overviewDown=false;
+        await page.locator('[data-state=idle] [data-dial="300"]').waitFor();
+        const switcher=page.locator('select#workplace-input-setup');
+        assert.equal(await switcher.locator('option[value="300"]').textContent(),'300 · Hausbesuch');
+        await switcher.selectOption('300');
+        await page.locator('#save-workplace-btn-setup').click();
+        await page.locator('[data-dial="201"]:enabled').waitFor();
+        assert.equal(await page.locator('[data-dial="300"]').isDisabled(),true);
+        await page.evaluate(()=>{
+            window.otherPhone=document.querySelector('[data-dial="202"]');
+            window.otherCard=document.querySelector('#middle-body [data-entry-file]');
+            window.stableCounter=document.querySelector('[data-summary-key="platz"]');
+            const selection=getSelection();
+            selection.selectAllChildren(stableCounter);
+        });
+        deskV2.extensions[0].state='ringing';
+        await page.locator('[data-state=ringing] [data-dial="201"]').waitFor();
+        await page.waitForResponse(r=>r.url().includes('ajax=list'));
+        assert.ok(await page.evaluate(()=>otherPhone.isConnected && otherCard.isConnected && stableCounter.isConnected
+            && getSelection().toString().includes('300')), 'Unveränderte Telefone, Karten, Zähler und Textauswahl bleiben erhalten');
+        deskV2.extensions[0].state='idle';
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('select#workplace-input-menu').selectOption('201');
+        await page.waitForResponse(r=>r.url().includes('action=status'));
+        assert.equal(await page.locator('#workplace-input-menu').inputValue(),'201');
+        await page.locator('#save-workplace-btn-menu').click();
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('[data-dial="300"]:enabled').waitFor();
+        await Promise.all([page.waitForResponse(r=>r.url().includes('action=patient')),announce.locator('[data-patient="57"]').click()]);
+        assert.equal(workOrders.at(-1).client_id,'201');
+        const restoredDesk=page.waitForResponse(r=>r.url().includes('action=contacts') && r.ok());
+        await ready(base);
+        await page.waitForFunction(()=>document.querySelector('[data-summary-key="platz"] strong')?.textContent==='201');
+        await restoredDesk;
+        assert.equal(await page.locator('select#workplace-input-menu').inputValue(),'201');
+        await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+        await ready(base+'?benutzer=Test&arbeitsplatz=300');
+        await page.locator('select#workplace-input-menu option[value="300"]').waitFor({state:'attached'});
+        await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+        assert.equal(await page.locator('#workplace-input-menu').inputValue(), '300');
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('#bookmark-link-btn').click();
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),base+'?benutzer=Test&arbeitsplatz=300');
+        const removedPhone=deskV2.extensions.shift();
+        await ready(base);
+        await page.getByText('Die gewählte Nebenstelle ist nicht mehr im Verzeichnis.').waitFor();
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('select#workplace-input-menu').selectOption('300');
+        await page.locator('#save-workplace-btn-menu').click();
+        await page.waitForFunction(()=>document.querySelector('[data-summary-key="platz"] strong')?.textContent==='300');
+        deskV2.extensions.unshift(removedPhone);
+        await page.evaluate(()=>localStorage.removeItem('kienzlefon_phone:'+location.pathname));
+        fs.writeFileSync(configFile,pairedConfig);
+        binding=null; // Manual v2 contract.
+        await ready(base+'?benutzer=Test&arbeitsplatz=forged');
+        await page.waitForFunction(()=>document.querySelector('[data-summary-key="platz"] strong')?.textContent==='300');
+        assert.equal(await page.locator('#workplace-input-menu').inputValue(), '300');
+        assert.equal(await page.locator('select#workplace-input-menu').isEnabled(), true);
+        assert.equal(await page.locator('#workplace-input-setup').isVisible(), false);
+        await page.keyboard.press('t');
+        await page.locator('[data-dial="300"]').waitFor();
+        assert.equal(await page.locator('[data-dial="300"]').isDisabled(),true);
+        assert.equal(await page.locator('.telephony-extension').nth(9).locator('kbd').textContent(),'A');
+        assert.equal(await page.locator('.telephony-extension').nth(10).locator('kbd').textContent(),'B');
+        const tools = page.locator('.telephony-tools');
+        assert.deepEqual(await tools.locator('kbd').allTextContents(),['V','W','X']);
+        const redial = tools.getByRole('button',{name:'Wahlwiederholung',exact:true});
+        assert.equal(await redial.innerText(),'X');
+        assert.deepEqual(await redial.locator('svg circle').evaluateAll(rings => rings
+            .sort((a,b) => a.cx.baseVal.value - b.cx.baseVal.value)
+            .map(ring => getComputedStyle(ring).fill !== 'none')), [false,true], 'Nur der rechte Ring ist ausgefüllt');
+        assert.equal(await redial.getAttribute('title'),'Wahlwiederholung (X)');
+        assert.ok(await tools.evaluate(el=>{
+            const buttons=el.getBoundingClientRect();
+            const [book,dial,history]=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
+            const extensions=Array.from(document.querySelectorAll('.telephony-extension'),e=>e.getBoundingClientRect());
+            return Math.abs(buttons.width-2*extensions[0].width-6)<1 &&
+                Math.abs(book.width-extensions[0].width)<1 && Math.abs(dial.width-history.width)<1 &&
+                Math.abs(history.right-dial.left-extensions[0].width)<1 &&
+                Math.abs(buttons.right-Math.max(...extensions.map(r=>r.right)))<1 &&
+                Math.abs(buttons.top-extensions.at(-1).top)<1;
+        }), 'Telefonbuch, Wahlfeld und Wahlwiederholung belegen zusammen zwei Nebenstellenfelder unten rechts');
+        for (const width of [390,320]) {
+            await page.setViewportSize({width,height:900});
+            assert.ok(await tools.evaluate(el=>{
+                const rect=el.getBoundingClientRect();
+                const list=el.parentElement;
+                const first=list.querySelector('.telephony-extension').getBoundingClientRect();
+                const expected=Math.min(list.clientWidth,2*first.width+6);
+                return Math.abs(rect.width-expected)<1 && Math.abs(rect.left-first.left)<1 &&
+                    rect.left>=0 && rect.right<=innerWidth && [...el.querySelectorAll('button')].every(b=>
+                        b.scrollWidth<=b.clientWidth && b.getBoundingClientRect().top===rect.top);
+            }), 'Alle drei Telefontasten passen in eine Zeile bei '+width+' px');
+        }
+        await page.setViewportSize({width:1600,height:1000});
+        const keyDial = async (key,number) => {
+            const before = workOrders.length;
+            await Promise.all([page.waitForResponse(r=>r.url().includes('action=dial')), page.keyboard.press(key)]);
+            await page.waitForFunction(()=>!document.querySelector('[data-dial="201"]')?.disabled);
+            assert.equal(workOrders.length,before+1);
+            assert.equal(workOrders.at(-1).target,number);
+            assert.equal(workOrders.at(-1).client_id,'laptop');
+        };
+        const sheet=page.locator('#phone-sheet');
+        await page.keyboard.press('v');
+        await sheet.locator('.phone-search').waitFor();
+        await page.keyboard.type('v');
+        assert.equal(await sheet.locator('.phone-search').inputValue(),'v');
+        await sheet.locator('[data-do="close"]').click();
+        await page.keyboard.press('t');
+        await page.keyboard.press('t');
+        await page.locator('.telephony-extension').nth(10).locator('kbd').waitFor();
+        await keyDial('b','211');
+        assert.equal(workOrders.at(-1).target_type,'internal');
+        await page.keyboard.press('w');
+        await page.locator('.dial-number').fill('+49 30-555 04');
+        loseResponse=true;
+        const recovered=page.waitForResponse(r=>r.url().includes('action=call-request'));
+        await keyDial('Enter','+493055504');
+        await recovered;
+        assert.equal(workOrders.at(-1).target_type,'external');
+        assert.equal(lastLookupId,workOrders.at(-1).request_id);
+        // The real proxy accepts the job, but the reply is lost after the desk's 10 s lifetime.
+        const beforeTimeout=workOrders.length;
+        await page.route(/telepraxis-telephony\.php\?action=dial$/, async route=>{
+            await route.fetch();
+            await new Promise(resolve=>setTimeout(resolve,11500));
+            await route.abort().catch(()=>{});
+        }, {times:1});
+        const checkedAfterTimeout=page.waitForResponse(r=>r.url().includes('action=call-request'));
+        await page.locator('[data-dial="201"]').click();
+        await checkedAfterTimeout;
+        await page.locator('[data-dial="201"]:enabled').waitFor();
+        assert.equal(workOrders.length,beforeTimeout+1);
+        assert.equal(lastLookupId,workOrders.at(-1).request_id);
+        await page.keyboard.press('b');
+        assert.equal(await sheet.isVisible(),false);
+        await page.keyboard.press('v');
+        await sheet.getByText('Kontakt anlegen').click();
+        await sheet.locator('input[name=name]').fill('Kienzle');
+        await sheet.locator('input[name=number]').fill('03055511');
+        await sheet.getByText('+ Weitere Rufnummer').click();
+        await sheet.locator('input[name=number]').last().fill('03055512');
+        await sheet.getByText('Speichern').click();
+        await sheet.locator('.choose').waitFor();
+        await sheet.locator('.choose').click();
+        await keyDial('2','03055512');
+        await page.keyboard.press('v');
+        await sheet.locator('.choose').waitFor();
+        const savedContacts = await page.evaluate(async () => {
+            const csrf=(await (await fetch('telepraxis-telephony.php?action=bootstrap')).json()).csrf_token;
+            const entries=['Kienbaum','Kieth Meier','Ankie','Melanie Kies','Test A','Test B','Test C','Test D','Test E','Test F',
+                ...Array.from({length:22},(_,i)=>'Zimmer '+i)];
+            for (const [i,name] of entries.entries()) {
+                const response=await fetch('telepraxis-telephony.php?action=save-contact',{method:'POST',
+                    headers:{'X-Kienzlefon-CSRF':csrf,'Content-Type':'application/json'},
+                    body:JSON.stringify({name,numbers:['0305552'+i]})});
+                if (!response.ok) return false;
+            }
+            return true;
+        });
+        assert.ok(savedContacts);
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('v');
+        await sheet.locator('.choose').nth(10).waitFor();
+        assert.equal(await sheet.locator('.choose kbd').allTextContents().then(labels=>labels.join('')),
+            '123456789ABCDEFGHIJKLMNOPQRSUYZ');
+        await page.keyboard.press('0');
+        assert.equal(await sheet.locator('.choose').count(),2);
+        assert.match(await sheet.locator('.choose').first().innerText(),/Zimmer 20/);
+        await page.keyboard.type('kie');
+        assert.equal(await sheet.locator('.choose').count(),5);
+        await keyDial('4','03055521');
+        await page.keyboard.press('v');
+        await sheet.locator('.choose').nth(10).waitFor();
+        await page.keyboard.press('Enter');
+        await keyDial('b','03055529');
+        deskV2.extensions.at(-1).state='busy';
+        deskV2.calls=[{id:incomingId,call_id:incomingId,state:'connected',phase:'connected',peer_number:'03055511',
+            treffer:[],allowed_actions:['attended'],can_transfer:true}];
+        const active=page.locator(`[data-call-id="${incomingId}"]`);
+        await active.getByText('Vermitteln').waitFor();
+        assert.match(await active.innerText(),/Kienzle/);
+        await active.getByText('Vermitteln').click();
+        assert.equal(await active.locator('[data-mode=blind]').count(),0);
+        const beforeTarget=workOrders.length;
+        await page.locator('[data-dial="201"]').click();
+        assert.equal(await active.locator('select').inputValue(),'201');
+        assert.equal(workOrders.length,beforeTarget);
+        await active.getByText('Telefonbuch').click();
+        await sheet.locator('.choose').nth(10).waitFor();
+        await page.keyboard.type('kie');
+        await page.keyboard.press('4');
+        assert.equal(await active.locator('select').inputValue(),'03055521');
+        assert.equal(workOrders.length,beforeTarget);
+        await active.getByText('Wahlfeld').click();
+        await sheet.locator('input').fill('03055566');
+        await page.keyboard.press('Enter');
+        await Promise.all([page.waitForResponse(r=>r.url().includes('action=transfer')),active.locator('[data-mode=attended]').click()]);
+        assert.equal(workOrders.at(-1).target,'03055566');
+        assert.equal(workOrders.at(-1).target_type,'external');
+        assert.equal(workOrders.at(-1).call_id,incomingId);
+        deskV2.transfers=[{transfer_id:transferId,request_id:workOrders.at(-1).request_id,phase:'consulting',
+            target:'03055566',mode:'attended',allowed_actions:['cancel'],can_cancel:true,can_complete:false}];
+        await Promise.all([page.waitForResponse(r=>r.url().includes('action=cancel')),page.locator('[data-control=cancel]').click()]);
+        assert.equal(workOrders.at(-1).transfer_id,transferId);
+        deskV2.calls=[];
+        deskV2.transfers=[];
+        deskV2.events=[{extension:'300',role:'employee',phase:'leg_ended',call_id:transferId,
+            reason:'no_answer',at:new Date(Date.now()-60000).toISOString()}];
+        deskV2.extensions.at(-1).state='idle';
+        await page.waitForFunction(()=>!document.querySelector('[data-dial="201"]').disabled);
+        await redial.locator('svg').click();
+        await sheet.locator('.choose').first().waitFor();
+        assert.equal(await sheet.locator('#phone-title').innerText(),'Wahlwiederholung');
+        await sheet.locator('[data-do="close"]').click();
+        await page.keyboard.press('x');
+        await sheet.locator('.choose').first().waitFor();
+        assert.match(await sheet.innerText(),/Angenommen/);
+        assert.match(await sheet.innerText(),/Verpasst/);
+        assert.equal(await sheet.locator('.choose:disabled').count(),1);
+        await keyDial('1','03055511');
+        // A live overview alone is insufficient. Verify the desk's own phone in this session.
+        deskV2.extensions.at(-1).own_phone=false;
+        const denied = await page.evaluate(async () => {
+            const csrf=(await (await fetch('telepraxis-telephony.php?action=bootstrap')).json()).csrf_token;
+            const response=await fetch('telepraxis-telephony.php?action=desk',{method:'POST',
+                headers:{'X-Kienzlefon-CSRF':csrf,'Content-Type':'application/json'},
+                body:JSON.stringify({client_id:'laptop',call_control_version:2})});
+            return [response.status,(await response.json()).error?.code];
+        });
+        assert.deepEqual(denied,[403,'client_forbidden']);
+        deskV2.extensions.at(-1).own_phone=true;
+        // Automatic pairing, revocation during a conversation and recovery with a different phone.
+        binding={directory_available:true,workplace_bound:true,desk_available:true,reason_code:null};
+        deskV2.calls=[{id:incomingId,state:'connected',peer_number:'03055511',allowed_actions:['blind'],can_transfer:true}];
+        await active.getByText('Vermitteln').waitFor();
+        await page.keyboard.press('w');
+        await sheet.locator('.dial-number').waitFor();
+        const ordersBeforeLoss=workOrders.length;
+        binding={directory_available:true,workplace_bound:false,desk_available:false,reason_code:'workplace_forbidden'};
+        await page.getByText('Die Middleware hat das gewählte Telefon nicht bestätigt.').waitFor();
+        assert.equal(await sheet.isVisible(),false);
+        assert.equal(await active.count(),0);
+        assert.equal(await page.locator('#workplace-input-menu').inputValue(),'');
+        await page.locator('[data-state=idle] [data-dial="201"]:disabled').waitFor();
+        binding={directory_available:false,workplace_bound:false,desk_available:false,reason_code:'directory_unavailable'};
+        await page.locator('[data-state=unknown] [data-dial="201"]').waitFor();
+        assert.equal(await page.locator('[data-state=idle]').count(),0);
+        deskV2.calls=[];
+        deskV2.extension='201';
+        deskV2.label='Empfang';
+        Object.assign(deskV2.extensions[0],{own_phone:true,click_to_dial_source:true,dial:false});
+        Object.assign(deskV2.extensions.at(-1),{own_phone:false,click_to_dial_source:false,dial:true});
+        binding={directory_available:true,workplace_bound:true,desk_available:true,reason_code:null};
+        await page.locator('[data-dial="300"]:enabled').waitFor();
+        assert.equal(await page.locator('#workplace-input-menu').inputValue(),'201');
+        assert.equal(await page.locator('[data-dial="201"]').isDisabled(),true);
+        assert.equal(await active.count(),0);
+        assert.equal(workOrders.length,ordersBeforeLoss);
+        await Promise.all([page.waitForResponse(r=>r.url().includes('action=dial')),page.locator('[data-dial="300"]').click()]);
+        assert.equal(workOrders.at(-1).target,'300');
+        assert.equal(workOrders.at(-1).target_type,'internal');
+        await page.locator('[data-dial="300"]:enabled').waitFor();
+        deskV2.available=false;
+        await page.locator('[data-dial="300"]:disabled').waitFor();
+        assert.equal(await page.locator('[data-control]').count(),0);
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('#telephony-toggle').uncheck();
+        await page.locator('#menu-toggle-btn').click();
+        deskV2.available=true;
+        await Promise.all([page.waitForResponse(r=>r.url().includes('action=patient')),announce.locator('[data-patient="57"]').click()]);
+        assert.equal(workOrders.at(-1).client_id,'laptop');
+        assert.equal(workOrders.at(-1).patient_number,57);
+
+        // Switch to the approved Fon 3.2 directory, retaining a stale local bookmark.
+        directory=true;
+        await page.evaluate(()=>{
+            localStorage.setItem('kienzlefon_telephony_enabled','1');
+            localStorage.setItem('kienzlefon_phone:'+location.pathname,'201');
+        });
+        await ready(base+'?benutzer=Test&arbeitsplatz=forged');
+        await page.getByText('Bitte ein Telefon auswählen.',{exact:true}).waitFor();
+        const headerPhone=page.locator('#header-summary [data-summary-key="platz"] strong');
+        assert.equal(await headerPhone.textContent(),'—');
+        assert.equal(selections,0);
+        await page.locator('select#workplace-input-setup').selectOption('300');
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('#bookmark-link-btn').click();
+        const mobileBookmark = await page.evaluate(()=>navigator.clipboard.readText());
+        assert.equal(mobileBookmark,base+'?benutzer=Test&arbeitsplatz=300');
+        assert.equal(selections,0,'Kopieren eines Entwurfs darf die Auswahl nicht ändern');
+        await page.locator('#menu-toggle-btn').click();
+        const [selectionAnswer]=await Promise.all([page.waitForResponse(r=>r.url().includes('action=select-phone')),
+            page.locator('#save-workplace-btn-setup').click()]);
+        assert.ok(!(await selectionAnswer.text()).includes(stamp));
+        await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+        assert.equal(await headerPhone.textContent(),'300');
+        assert.equal(await announce.locator('[data-patient="57"]').isDisabled(),true);
+        assert.equal(await page.evaluate(()=>localStorage.getItem('kienzlefon_phone:'+location.pathname)),null);
+        await ready(base);
+        await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+        assert.equal(await headerPhone.textContent(),'300');
+        assert.equal(selections,1);
+        deskFailure=true;
+        await page.locator('#telephony-calls .pending').waitFor();
+        assert.equal(await headerPhone.textContent(),'300');
+        deskFailure=false;
+        await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+        assert.equal(selections,1);
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('select#workplace-input-menu').selectOption('201');
+        await page.locator('#save-workplace-btn-menu').click();
+        await page.waitForFunction(()=>document.querySelector('#header-summary [data-summary-key="platz"] strong')?.textContent==='201');
+        await page.locator('#menu-toggle-btn').click();
+        await page.keyboard.press('t');
+        await Promise.all([page.waitForResponse(r=>r.url().includes('action=dial')),page.locator('[data-dial="300"]:enabled').click()]);
+        assert.equal(workOrders.at(-1).target_type,'internal');
+        assert.equal(workOrders.at(-1).extension,'201');
+        assert.equal(workOrders.at(-1).target,'300');
+        await page.locator('[data-dial="300"]:enabled').waitFor();
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('select#workplace-input-menu').selectOption('');
+        await page.locator('#save-workplace-btn-menu').click();
+        await page.waitForFunction(()=>document.querySelector('#header-summary [data-summary-key="platz"] strong')?.textContent==='—');
+        assert.equal(releases,1);
+        assert.equal(selections,2);
+
+        // A bookmark requests one verified extension, never a call or an identity change.
+        const priorOrders = workOrders.length;
+        const bookmarkReady = async (url, ext, count) => {
+            await ready(url);
+            await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+            assert.equal(await headerPhone.textContent(),ext);
+            assert.equal(await page.locator('#workplace-input-menu').inputValue(),ext);
+            assert.equal(selected,ext);
+            assert.equal(selections,count);
+            assert.equal(workOrders.length,priorOrders);
+        };
+        await bookmarkReady(mobileBookmark,'300',3);
+        await bookmarkReady(mobileBookmark,'300',3);
+        await page.locator('#menu-toggle-btn').click();
+        await page.locator('#user-input-menu').fill('');
+        await page.locator('select#workplace-input-menu').selectOption('201');
+        await page.locator('#bookmark-link-btn').click();
+        const phoneOnly = await page.evaluate(()=>navigator.clipboard.readText());
+        assert.equal(phoneOnly,base+'?arbeitsplatz=201');
+        await bookmarkReady(phoneOnly,'201',4);
+        assert.equal(await page.locator('#user-input-setup').inputValue(),'');
+        await bookmarkReady(base+'?benutzer=Julia','201',4);
+        await bookmarkReady(base+'?benutzer=Test&arbeitsplatz=3.00','201',4);
+        await bookmarkReady(base+'?benutzer=Test&arbeitsplatz=300&arbeitsplatz=201','201',4);
+        await ready(base+'?benutzer=Test&arbeitsplatz=8888');
+        await page.getByText('Telefon aus dem Bookmark nicht verfügbar.',{exact:false}).waitFor();
+        await page.waitForResponse(r=>r.url().includes('action=status'));
+        assert.equal(await headerPhone.textContent(),'—');
+        assert.equal(await page.locator('[data-workplace-dial]:enabled').count(),0);
+        assert.equal(selections,4);
+        assert.equal(selected,'201');
+        await page.locator('select#workplace-input-setup').selectOption('300');
+        await page.locator('#save-workplace-btn-setup').click();
+        await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+        assert.equal(selected,'300');
+        assert.equal(selections,5);
+
+        // A bookmark also works when the user has hidden the live overview.
+        await page.evaluate(()=>localStorage.setItem('kienzlefon_telephony_enabled','0'));
+        await ready(phoneOnly);
+        await page.waitForFunction(()=>document.querySelector('#header-summary [data-summary-key="platz"] strong')?.textContent==='201');
+        assert.equal(await page.locator('#telephony-toggle').isChecked(),false);
+        assert.equal(selected,'201');
+        assert.equal(selections,6);
+        await page.evaluate(()=>localStorage.setItem('kienzlefon_telephony_enabled','1'));
+
+        // A link from a separate origin must not change the active phone.
+        const otherOrigin = `http://127.0.0.1:${middleware.address().port}/other`;
+        await page.route(otherOrigin, route=>route.fulfill({contentType:'text/html',body:`<a href="${mobileBookmark}">App</a>`}));
+        await page.goto(otherOrigin);
+        await page.getByText('App',{exact:true}).click();
+        await page.locator('[data-workplace-dial]:enabled').first().waitFor();
+        assert.equal(await headerPhone.textContent(),'201');
+        assert.equal(selections,6);
+
+        // Removal between listing and selection must not trigger a retry or fallback.
+        refuseSelection=true;
+        await ready(mobileBookmark);
+        await page.locator('#telephony-calls').getByText(/Nebenstelle entfernt/).waitFor();
+        await page.waitForResponse(r=>r.url().includes('action=status'));
+        assert.equal(await headerPhone.textContent(),'—');
+        assert.equal(await page.locator('[data-workplace-dial]:enabled').count(),0);
+        assert.equal(refused,1);
+        assert.equal(selections,6);
+        assert.equal(selected,'201');
+        refuseSelection=false;
+        assert.equal(releases,1);
+        assert.equal(workOrders.length,priorOrders);
+
+        // A missing scoped key and a changed configuration cannot restore alternate dial links in a v2 session.
+        fs.renameSync(tokenFile+'.workplace',tokenFile+'.unavailable');
+        fs.writeFileSync(configFile,legacyConfig);
+        await ready(base+'?benutzer=Test&arbeitsplatz=forged');
+        await page.locator('.phone-digits').first().waitFor({state:'attached'});
+        assert.equal(await page.locator('a[href^="tel:"],a[href*="/waehlen?"],[data-workplace-dial]').count(),0);
         assert.deepEqual(errors, []);
         assert.deepEqual(external, [], 'No external requests may be made');
         console.log('PASS: legacy UI, recordings, lazy trash, multiple requests, WAV byte ranges and the same-origin telephony workflow.');
