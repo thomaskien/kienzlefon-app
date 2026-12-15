@@ -79,13 +79,13 @@ class LocalTelephony(unittest.TestCase):
         setup = module("telefonie-einrichten")
         token = secrets.token_hex(32)
         rows = module("asterisk-nebenstellen").overview("Endpoint: 201 Not in use 0 of inf", datetime.now(timezone.utc))
-        scope = dict(schema_version=1, pbx_id="praxis-a", mode="all", remote_enabled=True, client_ids=[])
+        scope = dict(schema_version=2, pbx_id="praxis-a", scope="installation")
         class Middleware(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
 
             def do_GET(self):
-                if self.path == "/api/v1/extension-routing/workplaces" and self.headers.get("Authorization") == "Bearer " + token:
+                if self.path == "/api/v2/extension-routing/access" and self.headers.get("Authorization") == "Bearer " + token:
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(json.dumps(scope).encode())

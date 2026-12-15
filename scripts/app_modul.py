@@ -1,7 +1,8 @@
-"""Kienzlefon-App 3.9.8 – gemeinsame Modulschnittstelle 1.
+"""Kienzlefon-App 3.9.9 – gemeinsame Modulschnittstelle 1.
 
 Der Bash-Einstieg übergibt den bereits geladenen Einzel-Updater als Bibliothek.
 Lesende Befehle legen weder ein Register noch eine Sperr- oder Statusdatei an.
+3.9.9 · Lokale GDT-Freigabe der T2med-Middleware bei App-Aktionen prüfen.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import json
 import os
 import pwd
 import re
+import runpy
 import shutil
 import signal
 import stat
@@ -21,7 +23,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULE = "kienzlefon-app"
-VERSION = "3.9.8"
+VERSION = "3.9.9"
 ENTRY = "kienzlefon-app-installieren.sh"
 TARGET = "zielserver-vorbereiten-v1.8.sh"
 CHANNEL = "quellserver-benutzer-erzeugen-v1.8.sh"
@@ -34,7 +36,7 @@ EMPTY = {"modul": MODULE, "version": None, "funktionen": {}}
 NUMBER = r"[0-9]+(?:\.[0-9]+){0,3}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?(?:\+[a-zA-Z0-9.-]+)?"
 PRACTICE = re.compile("[a-z][a-z0-9-]{0,28}")
 FETCH = "telepraxis_fetch_and_decrypt_"
-HELP = """Kienzlefon-App 3.9.8 · Modulschnittstelle 1
+HELP = """Kienzlefon-App 3.9.9 · Modulschnittstelle 1
 Ohne Argumente öffnet sich die interaktive Einrichtung.
 --status | --pruefen | --update | --konfigurieren
 --installieren oder --konfigurieren mit --rollenplan app|app-abholer|kanal|formular --praxis NAME"""
@@ -147,7 +149,7 @@ def inspect_package(root, syntax=True):
     require(listing.resolve() == listing and file_ok(listing), "Die Paketliste fehlt.")
     files = listing.read_text().splitlines()
     required = {ENTRY, TARGET, CHANNEL, NGINX, "modul.json", "scripts/app_modul.py", "scripts/app-dateien.txt",
-                "scripts/telefonie-einrichten.py", "scripts/asterisk-nebenstellen.py", "scripts/pack.sh",
+                "scripts/telefonie-einrichten.py", "scripts/asterisk-nebenstellen.py", "scripts/gdt_freigabe.py", "scripts/pack.sh",
                 "config/kienzlefon-app-asterisk.service", "kienzlefon-app-update-v1.0.sh",
                 "telepraxis-app.php", "telepraxis-telephony.php", "telepraxis-telephony-schema.json",
                 "telepraxis-telephony.js", "telepraxis-receive.php", "kontakt.php", "telepraxis_fetch_and_decrypt.sh",
@@ -422,7 +424,7 @@ class Module:
             access("www-data", "-w", inbox)
             if self.telephony.exists():
                 self.up.lint_php("php", self.telephony)
-                print("Telefonie: Arbeitsplatz und Gesprächssteuerung v2 werden in der jeweiligen Websitzung geprüft.")
+                print("Telefonwahl und Gesprächssteuerung werden in der Websitzung geprüft. Rufgruppen nutzen das Dienstrecht der Installation.")
         if "abholer" in active:
             for script in self.bin.glob(FETCH + "*.sh"):
                 require(subprocess.run(["bash", "-n", script], capture_output=True).returncode == 0,
@@ -487,6 +489,13 @@ class Module:
         self.in_transaction = True
         print("Private Sicherung:", backup, flush=True)
 
+    def gdt(self, checking):
+        helper = runpy.run_path(str(self.package / "scripts/gdt_freigabe.py"))
+        try:
+            print(helper["ensure"](self.root, repair=not checking))
+        except helper["GdtError"] as exc:
+            raise Problem(f"GDT-Prüfung fehlgeschlagen. {exc}") from None
+
     def finish(self):
         actual = self.inventory(candidate=VERSION)
         require(actual == self.expected, "Installationsstand nach Änderung weicht vom Ziel ab.")
@@ -497,6 +506,8 @@ class Module:
             if disabled and disabled[0] == service:
                 continue
             require(self.up.is_service_active(service), "Ein erwarteter Dienst ist nicht aktiv: " + service)
+        if "app" in features(actual):
+            self.gdt(False)
         directory(self.installed.parent)
         atomic_json(self.installed, self.meta)
         require(self.inventory() == actual, "Modulprüfung nach Aktivierung fehlgeschlagen.")
@@ -705,6 +716,7 @@ class Module:
         active = features(self.before)
         choices = {"0": ("Abbrechen", None), "1": ("Installation prüfen und Status bestätigen", "check")}
         if "app" in active:
+            choices["1"] = ("Installation prüfen, lokale GDT-Freigabe bei Bedarf reparieren und Status bestätigen", "check")
             if "abholer" not in active:
                 choices["2"] = ("SSH-Abholer und Entschlüssler ergänzen", "app-abholer")
             else:
@@ -744,6 +756,7 @@ class Module:
     def configure(self, selection):
         if selection == "fetch-access":
             self.check_fetch_access()
+            self.gdt(False)
             return
         self.verify(self.before)
         if selection == "nginx":
@@ -754,7 +767,7 @@ class Module:
             args = [sys.executable, "-IB", self.package / "scripts/telefonie-einrichten.py", selection]
             if selection == "extern":
                 path = answer("Pfad zur privaten Schlüsseldatei mit .workplace und .lookup daneben "
-                              "(Enter für manuelle Eingabe nur zur Anzeige) > ")
+                              "(Enter für manuelle Eingabe des Basiszugangs) > ")
                 if path:
                     require(Path(path).is_absolute(), "Bitte den vollständigen Dateipfad angeben.")
                     args.extend(["--token-file", path])
@@ -763,6 +776,8 @@ class Module:
             rc = subprocess.run(args).returncode
             require(rc == 0, "Telefonieeinrichtung nicht abgeschlossen.", rc if rc in (2,3,4,5,6) else 1)
         self.verify(self.before)
+        if "app" in features(self.before):
+            self.gdt(False)
         directory(self.registry)
         atomic_json(self.record, self.before)
 
@@ -876,6 +891,8 @@ class Module:
             self.prerequisites(None)
         else:
             self.action(request, checking)
+            if checking and "app" in (ROLES[request[1]] if request[1] else features(self.before)):
+                self.gdt(True)
         if checking:
             print("Prüfung erfolgreich. Keine Änderungen.")
         else:

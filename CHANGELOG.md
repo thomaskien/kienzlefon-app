@@ -1,5 +1,41 @@
 # Changelog der kienzlefon app
 
+## [3.9.9](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.9) · 15. Dezember 2026
+
+### Rufgruppen ohne Arbeitsplatzbindung
+
+- Alle angemeldeten App-Nutzer können **Normal** und **ROT** im Rahmen des
+  Dienstrechts `routing` für die Installation schalten. Frühere Arbeitsplatzlisten
+  schränken dieses Recht nicht mehr ein. Die Telefonwahl und der GDT-Aktenaufruf
+  bleiben unabhängig.
+- Der zentrale Schalter, die Rechte je Nebenstelle, Gruppe und Schaltrichtung
+  sowie der Schutz des letzten Mitglieds bleiben wirksam.
+- Bei einer verlorenen Antwort fragt die App das Ergebnis über die
+  Auftragsnummer ab. Fehlt diese, liest sie den aktuellen Gruppenstand neu.
+  Sie sendet den Schaltauftrag nur einmal.
+
+### GDT und Kartenansicht
+
+- Sind App und T2med-Middleware auf demselben Server installiert, prüft der
+  App-Installer die GDT-Verzeichnisse und die Samba-Freigabe bei Installation,
+  Update und Konfiguration. Er ergänzt fehlende Ordner, die Freigabedatei
+  und deren Einbindung in Samba.
+- **Hinweis für die Administration** — Die T2med-Freigabe erlaubt schreibenden
+  Gastzugriff. Auch nach einem früheren `--skip-samba` richtet der App-Installer
+  sie auf dem gemeinsamen Server ein. Den SMB-Zugang auf das Praxisnetz begrenzen.
+  [Details zur GDT-Freigabe](docs/INSTALLER.md#gdt-freigabe-bei-lokaler-t2med-middleware)
+- In **Abgeschlossen** wächst jede Karte mit ihrem Inhalt. Auch bei langen
+  Listen bleiben Aufnahmen und Schaltflächen sichtbar.
+
+### Installation und Update
+
+Für die neue Rufgruppenschaltung zuerst Kienzlefon 3.2.3, dann die
+T2med-Middleware 1.8.2 und zuletzt die App 3.9.9 aktualisieren. Die bestehende
+Kopplung bleibt erhalten. Das Paket verwendet Modulschnittstelle 1 und wurde
+mit den Universalinstallern 1.13 und 1.14 geprüft.
+
+[Installationspaket](https://github.com/thomaskien/kienzlefon-app/releases/download/v3.9.9/kienzlefon-app-3.9.9.tar.gz) · [SHA-256-Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/download/v3.9.9/kienzlefon-app-3.9.9.tar.gz.sha256) · [Update-Anleitung](docs/APP-UPDATE.md) · [Änderungen seit 3.9.8](https://github.com/thomaskien/kienzlefon-app/compare/v3.9.8...v3.9.9)
+
 ## [3.9.8](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.8) · 15. Dezember 2026
 
 ### Lesezeichen für das eigene Telefon

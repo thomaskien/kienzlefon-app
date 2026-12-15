@@ -1,6 +1,6 @@
 # Komponente kienzlefon-app
 
-## App 3.9.8 und Modulschnittstelle 1
+## App 3.9.9 und Modulschnittstelle 1
 
 Das Modul kann allein oder über den Kienzle-Universalinstaller ab 1.13 laufen.
 Im vollständig entpackten Verzeichnis `kienzlefon-app` öffnet der erste Befehl
@@ -123,6 +123,39 @@ Telefonie, eine reine Asterisk-Anzeige und ältere Middleware mit eingeschränkt
 Funktionsumfang sind möglich. Deshalb sind `abhaengigkeiten` und
 `kompatibilitaet` in `modul.json` leer.
 
+### GDT-Freigabe bei lokaler T2med-Middleware
+
+Sind Praxis-App und T2med-Middleware auf demselben Server installiert,
+ist die Samba-Freigabe `kienzlefon-GDT` erforderlich. Der App-Installer
+prüft sie beim Installieren, Aktualisieren und Konfigurieren der Rollen
+`app` und `app-abholer`. Bei getrennter Installation bleibt die Freigabe
+auf dem Middleware-Server. Quellkanäle und Formularempfang ändern Samba nicht.
+
+- Der Installer liest den GDT-Stammordner und die konfigurierten Zielordner
+  über den installierten T2med-Helfer. Er legt fehlende Ordner an und prüft
+  den Zugriff als `kienzlefon-t2med`. Bestehende GDT-Dateien bleiben erhalten.
+- Die Freigabe folgt der Vorlage der Middleware und erlaubt **schreibenden
+  Gastzugriff** mit dem Dienstkonto. Den SMB-Zugang auf das Praxisnetz
+  begrenzen. Auch wenn die Freigabedatei und der Eintrag in `[global]` fehlen,
+  richtet der Installer beide ein. Das gilt auch nach einer früheren
+  Middleware-Installation mit `--skip-samba`.
+- Fehlt der Samba-Server, installiert der Installer `samba` und `smbclient`
+  über die Paketverwaltung. Einen bereits aktivierten, gestoppten Dienst
+  startet er wieder. Bei einem deaktivierten oder maskierten Dienst,
+  einer fremden gleichnamigen Freigabe oder ungeeigneten globalen
+  Einstellungen meldet er den Konflikt. Er überschreibt keine fremden Freigaben.
+- Vor der Übernahme prüft `testparm` den geplanten Stand einschließlich
+  anderer Freigaben. Der Installer vergleicht die Ausgangsdateien erneut,
+  lädt Samba nach einer Änderung neu und prüft den Dienst. Wenn
+  `smbclient` vorhanden ist, prüft er zusätzlich den lokalen SMB-Zugriff.
+  Bei einem Fehler nimmt er die eigene Samba-Änderung zurück, sofern
+  niemand die Dateien inzwischen verändert hat.
+
+`--pruefen` meldet Reparaturbedarf ohne Änderungen. `--status` liefert
+weiterhin den Modulstatus. Für eine erneute Prüfung mit Reparatur im
+App-Menü unter `--konfigurieren` Punkt 1 wählen. Für den Aktenaufruf
+bleibt die Zuordnung des jeweiligen T2med-Rechners erforderlich.
+
 ## Telefonwahl ab 3.9.5
 
 Die App spricht ausschließlich mit der Middleware. Die vorhandene Konfiguration
@@ -175,12 +208,23 @@ die Telefonie nutzbar. Änderungen an der Zuordnung nach Neuladen prüfen.
 Arbeitsplatzkopplung erhalten. Bei abweichenden Kennungen wie `laptop` für
 300 ist im alten Verfahren die Zuordnung in `clients` erforderlich.
 `KIENZLEFON_WORKPLACE_ID` kann dort weiterhin als Vorgabe dienen.
-Die Rufgruppenschaltung behält in beiden Modi ihre eigene Bedienerkennung.
+
+**Rufgruppen.** Für Normal und ROT benötigt der Proxy den Basiszugang und die
+zur Anlage passende `pbx_id`. Bei der Einrichtung liest er die Kennung aus
+`GET /api/v2/extension-routing/access` und vergleicht sie mit einer bereits
+gespeicherten Kennung. Ein bestehendes Dienstrecht `routing` gilt unmittelbar
+für die gesamte Installation, auch bei einer früher leeren oder eingeschränkten
+Arbeitsplatzliste. Eine erneute Kopplung oder Telefonwahl ist dafür unnötig.
+Der zentrale Schalter und die Rechte je Nebenstelle, Gruppe und Richtung
+gelten weiterhin. Bei älteren Schnittstellen bleibt die Übersicht lesbar,
+die App sperrt Änderungen an Rufgruppen.
 
 Bei externer Middleware im Konfigurationsmenü den absoluten Pfad der geschützten
 Hauptschlüsseldatei angeben. Die Begleitdateien mit den Endungen `.lookup` und
 `.workplace` müssen daneben liegen. Die manuelle Eingabe eines einzelnen
-Schlüssels reicht nur für die Übersicht.
+Schlüssels reicht für die Übersicht und bei entsprechendem Dienstrecht für
+die Rufgruppen. Für die Gesprächssteuerung und die Rufnummernsuche werden
+weiterhin die jeweiligen Begleitdateien benötigt.
 Die Terminalprüfung bestätigt die Nebenstellenanzeige. Die Websitzung prüft die
 ausgewählte Nebenstelle mit `desk` und `own_phone`. Ohne Übereinstimmung bleibt
 die Gesprächssteuerung gesperrt. URL-Parameter und freie Browser-Header
@@ -191,7 +235,7 @@ erteilen keine Gesprächsberechtigung.
 Im Projektordner `ionos` unter macOS oder Linux mit Bash und Python 3 ausführen. Das Ausgabeverzeichnis muss existieren.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.8.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.9.tar.gz
 ```
 
 Die Komponenten-ID und das oberste Archivverzeichnis heißen `kienzlefon-app`.
@@ -206,7 +250,7 @@ Nach der Vergabe der Inbox-Gruppe startet das Zielsetup die laufenden Apache-, n
 Auf jedem beteiligten Linux-Host dieselbe Paketversion außerhalb des Webroots entpacken. Die folgenden Befehle verwenden beispielhaft `/opt/installer` als vorhandenes Entpackverzeichnis. `kanal1` durch den lokalen Zielbenutzer ersetzen und für beide Aufrufe auf dem App-Zielsystem beibehalten.
 
 ```bash
-sudo tar -xzf /absoluter/pfad/kienzlefon-app-3.9.8.tar.gz -C /opt/installer
+sudo tar -xzf /absoluter/pfad/kienzlefon-app-3.9.9.tar.gz -C /opt/installer
 PAKET=/opt/installer/kienzlefon-app
 ZIELBENUTZER=kanal1
 ```

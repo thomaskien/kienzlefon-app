@@ -37,12 +37,19 @@ class PairedRoutingTest(unittest.TestCase):
                          workplace_bound=True, desk_available=True, reason_code=None)
         self.caps_status = 200
         self.number = "201"
-        self.scope = dict(schema_version=1, pbx_id="praxis-a", remote_enabled=True, mode="all", client_ids=[])
+        self.routing_headers = []
+        self.commands = []
         self.scope_status = 200
         self.calls = []
         self.jobs = {}
         fixtures = json.loads((ROOT / "docs/telefonie-v1/fixtures.json").read_text())["fixtures"]
         self.fixture = {item["name"]: item["body"] for item in fixtures}
+        view = self.fixture["overview-current"]
+        self.scope = dict(schema_version=2, scope="installation", pbx_id="praxis-a",
+                          pbx_epoch=view["routing_control"]["pbx_epoch"], generated_at=view["generated_at"],
+                          granted=True, remote_enabled=True, migration_required=False, reason_code=None,
+                          routing_control=view["routing_control"],
+                          extensions=[{k: row[k] for k in ("id","routing")} for row in view["extensions"]])
         test = self
 
         class Middleware(BaseHTTPRequestHandler):
@@ -57,14 +64,15 @@ class PairedRoutingTest(unittest.TestCase):
             def do_GET(self):
                 if self.headers.get("Authorization") != "Bearer " + test.token:
                     return self.reply(401, {})
-                if self.path.endswith("/workplaces"):
+                if self.path == "/api/v2/extension-routing/access":
+                    test.routing_headers.append(dict(self.headers))
                     return self.reply(test.scope_status, test.scope)
                 if self.path.endswith("/overview"):
                     test.overviews.append(dict(self.headers))
                     return self.reply(200, test.fixture["overview-current"])
                 test.calls.append(("GET", dict(self.headers), self.path))
                 job = test.jobs.get(self.path.rsplit("/", 1)[-1])
-                self.reply(200, dict(request=job, error=None))
+                self.reply(200, dict(schema_version=2, request=job, error=None))
 
             def do_POST(self):
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -81,8 +89,10 @@ class PairedRoutingTest(unittest.TestCase):
                     return self.reply(200, dict(state="accepted", request_id=data["request_id"]))
                 test.calls.append(("POST", dict(self.headers), self.path))
                 job = dict(test.fixture["request-accepted"]["request"], **data)
-                test.jobs[data["request_id"]] = job
-                self.reply(202, dict(request=job, error=None))
+                test.commands.append(data)
+                job.pop("client_id")
+                test.jobs[job["request_id"]] = job
+                self.reply(202, dict(schema_version=2, request=job, error=None))
 
         middleware = ThreadingHTTPServer(("127.0.0.1", 0), Middleware)
         self.addCleanup(middleware.server_close)
@@ -202,7 +212,7 @@ class PairedRoutingTest(unittest.TestCase):
         self.config["clients"] = [dict(id="desk", label="Empfang", extension="201")]
         self.write_config()
         routing = self.api("routing-access")
-        self.assertEqual(routing, (200, {"client_id": None}))
+        self.assertTrue(routing[1]["granted"])
         self.assertEqual(self.api("capabilities", {"phone_extension":"201"})[1]["client_id"], "desk")
         self.assertEqual(self.api("desk", {"phone_extension":"201"})[1]["client_id"], "desk")
         rows = self.fixture["overview-current"]["extensions"]
@@ -237,7 +247,7 @@ class PairedRoutingTest(unittest.TestCase):
             self.assertEqual(self.api(action, payload)[0], 403, action)
         self.assertTrue(all(action == "capabilities" for action,_,_ in self.practice))
         self.assertEqual(self.api("status")[0], 200)
-        self.assertEqual(self.api("routing-access")[1]["client_id"], self.station)
+        self.assertTrue(self.api("routing-access")[1]["granted"])
         self.config["pbx_id"] = "other"
         self.write_config()
         self.assertEqual(self.api("desk", {})[0], 403)
@@ -275,38 +285,68 @@ class PairedRoutingTest(unittest.TestCase):
         self.write_config()
         self.assertEqual(self.api("desk", {})[1]["extension"], "201")
 
-    def test_scope_and_command_follow_the_same_station(self):
-        self.scope.update(mode="selected", client_ids=["empfang-1"])
-        self.assertEqual(self.api("routing-access"), (200, {"client_id": "empfang-1"}))
-        command = dict(self.fixture["routing-command"], client_id="empfang-1", extension="203")
-        self.assertEqual(self.api("routing", command)[0], 202)
-        request = "request&request_id=" + command["request_id"]
-        self.assertEqual(self.api(request)[1]["request"]["client_id"], "empfang-1")
-        self.assertEqual([method for method, _, _ in self.calls], ["POST", "GET"])
-        for _, headers, _ in self.calls:
+    def test_installation_access_without_phone_or_workplace(self):
+        self.station = ""
+        self.config.update(workplace_mode="selected", clients=[])
+        self.write_config()
+        (self.stage / "token.workplace").unlink()
+        status, access = self.api("routing-access")
+        self.assertEqual(status, 200, access)
+        self.assertTrue(access["granted"])
+        self.assertNotIn("client_id", access)
+        self.assertNotIn("pbx_id", access)
+        cmd = dict(extension="300", route="specialist", member=True)
+        status, result = self.api("routing", cmd)
+        self.assertEqual(status, 202, result)
+        self.assertEqual(self.commands, [cmd])
+        self.assertNotIn("client_id", result["request"])
+        key = result["request"]["request_id"]
+        self.assertEqual(self.api("request&request_id=" + key), (200, result))
+        self.assertEqual([(m,p) for m,_,p in self.calls], [
+            ("POST","/api/v2/extension-routing"), ("GET","/api/v2/extension-routing/requests/" + key)])
+        for headers in self.routing_headers + [h for _,h,_ in self.calls]:
+            self.assertEqual(headers["Authorization"], "Bearer " + self.token)
             self.assertEqual(headers["X-Kienzlefon-Pbx-Id"], "praxis-a")
-            self.assertEqual(headers["X-Kienzlefon-Workplace"], "empfang-1")
-        self.scope["client_ids"] = []
-        self.assertIsNone(self.api("routing-access")[1]["client_id"])
-        self.assertEqual(self.api(request)[0], 403)
-        self.assertEqual(self.api("routing", command)[0], 403)
-        self.assertEqual(len(self.calls), 2)
+            self.assertNotIn("X-Kienzlefon-Workplace", headers)
+            self.assertNotIn("X-Kienzlefon-User", headers)
+        self.assertFalse(self.practice)
 
-    def test_local_and_remote_restrictions_and_disconnected_scope(self):
-        command = dict(self.fixture["routing-command"], client_id="empfang-1")
-        self.config["workplace_mode"] = "selected"
-        self.write_config()
-        self.assertIsNone(self.api("routing-access")[1]["client_id"])
-        self.assertEqual(self.api("routing", command)[0], 403)
-        self.config["workplace_mode"] = "fon"
-        self.write_config()
-        self.scope["remote_enabled"] = False
-        self.assertIsNone(self.api("routing-access")[1]["client_id"])
-        self.scope["remote_enabled"] = True
-        self.assertEqual(self.api("routing", dict(command, client_id="anderer-platz"))[0], 403)
-        self.scope["pbx_id"] = "andere-praxis"
-        self.assertEqual(self.api("routing-access")[0], 503)
-        self.scope_status = 503
-        self.assertEqual(self.api("routing", command)[0], 503)
-        self.assertEqual(self.api("status")[0], 200)
+    def test_invalid_routing_input_never_reaches_middleware(self):
+        cmd = dict(extension="300", route="normal", member=True)
+        for extra in [dict(client_id="forged"),dict(request_id=self.fixture["routing-command"]["request_id"]),
+                      dict(member=1),dict(extension=300),dict(route="ROT"),dict(expected_revision="old")]:
+            self.assertEqual(self.api("routing",dict(cmd, **extra))[0],400,extra)
+        self.assertEqual(self.api("routing", self.fixture["routing-command"])[0],400)
+        self.assertEqual(self.api("request&request_id=invalid")[0],400)
+        self.csrf = "bad-token"
+        self.assertEqual(self.api("routing",cmd)[0],403)
         self.assertFalse(self.calls)
+
+    def test_invalid_or_legacy_access_never_grants_rights(self):
+        good = self.scope
+        self.scope = dict(good, granted=False, extensions=[], reason_code="routing_forbidden")
+        status, denied = self.api("routing-access")
+        self.assertEqual(status, 200, denied)
+        self.assertFalse(denied["granted"])
+        self.assertEqual(denied["extensions"], [])
+        for changes in [dict(pbx_id="other"),dict(schema_version=1),dict(scope="workplace"),
+                        dict(migration_required=True),dict(client_ids=[]),dict(installation_id="secret"),
+                        dict(granted=False,reason_code="routing_forbidden"),dict(reason_code="global_disabled"),
+                        dict(extensions=good["extensions"]*2),
+                        dict(routing_control=dict(good["routing_control"],age_ms=10000))]:
+            self.scope = dict(good, **changes)
+            self.assertEqual(self.api("routing-access")[0],503,changes)
+        self.scope_status = 404
+        self.assertEqual(self.api("routing-access")[0],501)
+        self.assertEqual(self.api("status")[0],200)
+        self.config.pop("pbx_id")
+        self.write_config()
+        self.assertEqual(self.api("routing-access")[0],501)
+        self.assertEqual(self.api("routing",dict(extension="201",route="normal",member=False))[0],501)
+        self.assertFalse(self.calls)
+
+    def test_routing_result_must_match_returned_request_id(self):
+        _, result = self.api("routing",dict(extension="201",route="normal",member=True))
+        key = result["request"]["request_id"]
+        self.jobs[key]["request_id"] = "11111111-1111-4111-8111-111111111111"
+        self.assertEqual(self.api("request&request_id=" + key)[0],503)

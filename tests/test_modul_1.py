@@ -40,7 +40,7 @@ class Commands(unittest.TestCase):
     def test_module_directory_and_bash_from_other_directory(self):
         self.assertEqual(set((self.package / "scripts/app-dateien.txt").read_text().splitlines()), PAYLOAD)
         meta = api.inspect_package(self.package)
-        self.assertEqual(meta["version"], "3.9.8")
+        self.assertEqual(meta["version"], "3.9.9")
         self.assertEqual(meta["schnittstelle"], 1)
         self.assertEqual(set(meta["funktionen"]), set(api.FEATURES))
         before = digest_tree(self.package)
@@ -177,6 +177,18 @@ class ModuleTests(unittest.TestCase):
         self.inputs = "TestApp\nTestSMS\n"
         self.call("--installieren", "--rollenplan","app","--praxis","praxis")
         self.assert_status("app")
+
+    def test_gdt_on_app_operations_only_and_readonly_preflight(self):
+        with mock.patch.object(self.m, "gdt") as check:
+            self.app()
+            check.assert_called_once_with(False)
+            check.reset_mock()
+            self.call("--status")
+            check.assert_not_called()
+            self.call("--pruefen")
+            self.call("--konfigurieren", answers=["1"])
+            self.call("--update")
+            self.assertEqual(check.call_args_list, [mock.call(True), mock.call(False), mock.call(False)])
 
     def legacy(self):
         self.app()

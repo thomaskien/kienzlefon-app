@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:kienzlefon:telephony:1",
-  "title": "Kienzlefon Telefonievertrag 1.0.2",
+  "$id": "urn:kienzlefon:app:telephony:routing-v2",
+  "title": "Kienzlefon App – Telefonie und Rufgruppen für die gekoppelte Installation",
   "$defs": {
     "UUID": {
       "type": "string",
@@ -1068,12 +1068,6 @@
     "RoutingCommand": {
       "type": "object",
       "properties": {
-        "request_id": {
-          "$ref": "#/$defs/UUID"
-        },
-        "client_id": {
-          "$ref": "#/$defs/ClientId"
-        },
         "extension": {
           "$ref": "#/$defs/ExtensionId"
         },
@@ -1082,26 +1076,12 @@
         },
         "member": {
           "type": "boolean"
-        },
-        "expected_revision": {
-          "$ref": "#/$defs/Revision"
-        },
-        "pbx_epoch": {
-          "$ref": "#/$defs/UUID"
-        },
-        "expires_at": {
-          "$ref": "#/$defs/Timestamp"
         }
       },
       "required": [
-        "request_id",
-        "client_id",
         "extension",
         "route",
-        "member",
-        "expected_revision",
-        "pbx_epoch",
-        "expires_at"
+        "member"
       ],
       "additionalProperties": false
     },
@@ -1139,7 +1119,9 @@
             "upstream_authentication_failed",
             "state_unavailable",
             "apply_failed",
-            "upstream_timeout"
+            "upstream_timeout",
+            "routing_forbidden",
+            "pbx_mismatch"
           ]
         },
         "message": {
@@ -1197,9 +1179,6 @@
       "properties": {
         "request_id": {
           "$ref": "#/$defs/UUID"
-        },
-        "client_id": {
-          "$ref": "#/$defs/ClientId"
         },
         "extension": {
           "$ref": "#/$defs/ExtensionId"
@@ -1278,7 +1257,6 @@
       },
       "required": [
         "request_id",
-        "client_id",
         "extension",
         "route",
         "member",
@@ -1365,6 +1343,9 @@
     "CommandResponse": {
       "type": "object",
       "properties": {
+        "schema_version": {
+          "const": 2
+        },
         "request": {
           "anyOf": [
             {
@@ -1387,6 +1368,7 @@
         }
       },
       "required": [
+        "schema_version",
         "request",
         "error"
       ],
@@ -1560,46 +1542,90 @@
       ],
       "additionalProperties": false
     },
-    "ControlCredentials": {
+    "RoutingAccessExtension": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ExtensionId"
+        },
+        "routing": {
+          "$ref": "#/$defs/Routing"
+        }
+      },
+      "required": [
+        "id",
+        "routing"
+      ],
+      "additionalProperties": false
+    },
+    "RoutingAccess": {
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 1
+          "const": 2
         },
-        "identities": {
+        "scope": {
+          "const": "installation"
+        },
+        "pbx_id": {
+          "$ref": "#/$defs/PbxId"
+        },
+        "pbx_epoch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UUID"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generated_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "granted": {
+          "type": "boolean"
+        },
+        "remote_enabled": {
+          "type": "boolean"
+        },
+        "migration_required": {
+          "const": false
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z_]{1,48}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "routing_control": {
+          "$ref": "#/$defs/RoutingControl"
+        },
+        "extensions": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "$ref": "#/$defs/ClientId"
-              },
-              "token_sha256": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              "allowed_clients": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/ClientId"
-                },
-                "uniqueItems": true,
-                "minItems": 1
-              }
-            },
-            "required": [
-              "id",
-              "token_sha256",
-              "allowed_clients"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/RoutingAccessExtension"
           },
-          "minItems": 1
+          "maxItems": 1000
         }
       },
       "required": [
         "schema_version",
-        "identities"
+        "scope",
+        "pbx_id",
+        "pbx_epoch",
+        "generated_at",
+        "granted",
+        "remote_enabled",
+        "migration_required",
+        "reason_code",
+        "routing_control",
+        "extensions"
       ],
       "additionalProperties": false
     }
@@ -1630,7 +1656,7 @@
       "$ref": "#/$defs/RoutingPolicy"
     },
     {
-      "$ref": "#/$defs/ControlCredentials"
+      "$ref": "#/$defs/RoutingAccess"
     }
   ]
 }

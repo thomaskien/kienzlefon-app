@@ -10,7 +10,7 @@
         not_eligible: 'Nebenstelle für diese Gruppe nicht freigegeben.', admin_locked: 'Durch Administration gesperrt.',
         last_member: 'Das letzte Mitglied der Gruppe bleibt eingeschaltet.',
     };
-    const store = 'kienzlefon_pending_telephony_v1';
+    const store = 'kienzlefon_pending_routing_v2:' + location.pathname;
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     const berlinDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin',
         year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -48,10 +48,12 @@
     function readPending() {
         try {
             const items = JSON.parse(sessionStorage.getItem(store) || '[]');
-            return new Map(items.filter(item => uuidPattern.test(item.id) && /^\d{1,12}$/.test(item.extension)
+            return new Map(items.filter(item => item && typeof item.extension === 'string' && /^\d{1,12}$/.test(item.extension)
                 && Object.hasOwn(groups, item.route) && typeof item.previous === 'boolean'
-                && typeof item.expires === 'string' && typeof item.started === 'number')
-                .map(item => [`${item.extension}/${item.route}`, { ...item, sending: false }]));
+                && Number.isFinite(item.started) && (item.id === null || (uuidPattern.test(item.id)
+                    && uuidPattern.test(item.epoch) && Number.isFinite(Date.parse(item.expires)))))
+                .map(({extension, route, previous, started, id, epoch, expires}) =>
+                    [`${extension}/${route}`, {extension, route, previous, started, id, epoch, expires}]));
         } catch {
             return new Map();
         }
@@ -1006,6 +1008,7 @@
             const generation = ++this.generation;
             if (!this.toggle.checked || (this.desk && this.deskIdentity(this.desk) !== this.client())) {
                 this.overview = null;
+                this.routingAccess = null;
                 this.forgetDesk(!this.toggle.checked);
                 this.capabilities = null;
                 this.station = null;
@@ -1021,21 +1024,54 @@
             return Number.isInteger(age) && age >= 0 && age + performance.now() - this.at < 10000;
         }
 
+        routingFresh() {
+            const state = this.routingAccess?.routing_control;
+            return state?.available === true && Number.isInteger(state.age_ms)
+                && state.age_ms + performance.now() - this.accessAt < 10000;
+        }
+
         async refreshRoutingAccess(generation) {
             if (this.accessGeneration === generation) return;
-            if (this.routingAccess && performance.now() - this.accessAt < 3500) return;
             this.accessGeneration = generation;
+            const current = () => generation === this.generation && this.toggle.checked;
             try {
+                const now = Date.now();
+                const checks = await Promise.all([...this.pending].map(async ([key, item]) => {
+                    if (item.sending || !item.id || item.applied ||
+                        now - (item.lastChecked || 0) < (now - item.started > 30000 ? 5000 : 1800)) return null;
+                    item.lastChecked = now;
+                    try {
+                        return [key, item, await request('request', {id:item.id})];
+                    } catch {
+                        return null;
+                    }
+                }));
+                if (!current()) return;
+                for (const check of checks.filter(Boolean)) this.reconcile(...check);
+                const start = performance.now();
                 const result = await request('routing-access');
-                if (generation !== this.generation) return;
-                this.routingAccess = result.ok ? result.data : null;
-                this.accessAt = performance.now();
-                if (result.data?.error?.code === 'csrf_failed') this.loseDesk(result.data.error);
+                if (!current()) return;
+                const view = result.data;
+                this.routingAccess = result.ok && view.schema_version === 2 && view.scope === 'installation'
+                    && view.migration_required === false ? view : null;
+                this.accessAt = start;
+                if (view?.error?.code === 'csrf_failed') this.csrf = null;
+                if (!this.routingFresh()) return;
+                const state = view.routing_control;
+                for (const [key, item] of this.pending) {
+                    if (item.sending) continue;
+                    // Without a returned ID only a fresh snapshot can resolve the display.
+                    if (!item.id || state.pbx_epoch !== item.epoch || (item.applied &&
+                        BigInt(state.revision.split(':').at(-1)) >= BigInt(item.applied.split(':').at(-1)))) {
+                        this.pending.delete(key);
+                    }
+                }
             } catch {
-                if (generation === this.generation) this.routingAccess = null;
+                if (current()) this.routingAccess = null;
             } finally {
-                if (generation === this.generation) {
-                    this.accessGeneration = null;
+                if (this.accessGeneration === generation) this.accessGeneration = null;
+                if (current()) {
+                    this.save();
                     this.paint();
                 }
             }
@@ -1062,25 +1098,38 @@
             ].filter(([, , value]) => Number.isInteger(value));
         }
 
+        routingExtensions() {
+            if (this.overview?.extensions.length) return this.overview.extensions;
+            return (this.routingAccess?.extensions || []).map(row => ({...row, label:'Nebenstelle'}));
+        }
+
         permitted(ext, route) {
-            const routing = this.overview?.routing_control;
-            const group = routing?.groups.find(group => group.id === route);
-            const member = ext.routing[route];
-            const permission = ext.routing.permissions[route];
-            if (!routing?.available || !this.fresh(routing.age_ms) || typeof member !== 'boolean') {
-                return { member: null, hint: reasons.state_unknown };
-            }
-            if (!routing.enabled || this.overview.source !== 'live') return { member, hint: reasons.global_disabled };
-            if (!group?.available) return { member, hint: reasons.route_unavailable };
             const access = this.routingAccess;
-            if (!access || performance.now() - this.accessAt >= 10000) {
-                return { member, hint: 'Freigabe für Rufgruppen derzeit nicht verfügbar.' };
+            if (!access?.granted) {
+                const routing = this.overview?.routing_control;
+                const member = routing?.available && this.fresh(routing.age_ms) ? ext.routing[route] : null;
+                return {member, hint:access ? 'Rufgruppen sind für diese App nicht freigegeben.'
+                    : 'Freigabe für Rufgruppen derzeit nicht verfügbar.'};
             }
-            const clientId = access.legacy === true ? this.clients.find(item => item.id === this.workplace())?.id : access.client_id;
-            if (!clientId) return { member, hint: 'Für diese Sitzung fehlt die Freigabe zum Ändern der Rufgruppen.' };
+            const routing = access.routing_control;
+            const row = access.extensions.find(item => item.id === ext.id)?.routing;
+            if (!this.routingFresh() || typeof row?.[route] !== 'boolean') {
+                return {member:null, hint:reasons.state_unknown};
+            }
+            const member = row[route];
+            if (!access.remote_enabled || !routing.enabled || this.overview?.source === 'demo') {
+                return {member, hint:reasons.global_disabled};
+            }
+            if (access.reason_code || !this.csrf) {
+                return {member, hint:'Rufgruppen sind für diese App nicht freigegeben.'};
+            }
+            if (!routing.groups.find(group => group.id === route)?.available) {
+                return {member, hint:reasons.route_unavailable};
+            }
+            const permission = row.permissions[route];
             const allowed = member ? permission.can_disable : permission.can_enable;
             const reason = member ? permission.disable_reason : permission.enable_reason;
-            return { member, clientId, hint: allowed ? '' : reasons[reason] || 'Änderung gesperrt.' };
+            return {member, hint:allowed && !reason ? '' : reasons[reason] || 'Änderung gesperrt.'};
         }
 
         updateCardActions() {
@@ -1110,7 +1159,7 @@
                 this.changed();
             }
             if (this.panel.hidden || !this.panel.open) return;
-            const extensions = this.overview?.extensions || [];
+            const extensions = this.routingExtensions();
             const individual = new Map((this.deskReady() ? this.desk.extensions || [] : []).map(e => [e.id,e]));
             let content = extensions.length ? extensions.map(ext => {
                 const reported = individual.get(ext.id)?.state ?? ext.state;
@@ -1120,8 +1169,9 @@
                     const current = this.permitted(ext, route);
                     const pending = this.pending.get(`${ext.id}/${route}`);
                     const member = pending ? pending.previous : current.member;
-                    const digit = this.overview.routing_control.groups.find(item => item.id === route)?.ivr_digit;
-                    const progress = Date.now() - (pending?.started || 0) > 30000 ? 'Ausgang wird geprüft' : 'Wird geändert';
+                    const digit = (this.routingAccess || this.overview).routing_control.groups.find(item => item.id === route)?.ivr_digit;
+                    const progress = pending && !pending.sending && !pending.id ? 'Ausgang unklar' :
+                        Date.now() - (pending?.started || 0) > 30000 ? 'Ausgang wird geprüft' : 'Wird geändert';
                     const hint = pending ? progress : current.hint || (digit ? `IVR-Taste ${digit}` : '');
                     return `<label title="${safe(hint)}"><input type="checkbox" aria-label="${safe(label + ' ' + ext.id)}"
                     data-extension="${safe(ext.id)}" data-route="${route}"${member === true ? ' checked' : ''}
@@ -1224,17 +1274,6 @@
                 }
                 this.refreshRoutingAccess(generation);
                 if (!this.bookmarkPhone && !this.bookmarkBlocked) this.refreshDesk(generation);
-                const now = Date.now();
-                const checks = await Promise.all([...this.pending].map(async ([key, item]) => {
-                    if (item.sending || now - (item.lastChecked || 0) < (now - item.started > 30000 ? 5000 : 1800)) return null;
-                    item.lastChecked = now;
-                    try {
-                        return [key, item.id, await request('request', { id: item.id })];
-                    } catch {
-                        return null;
-                    }
-                }));
-                if (!current()) return;
                 const start = performance.now();
                 const result = await request('status');
                 if (!current()) return;
@@ -1248,16 +1287,6 @@
                     if (!current()) return;
                     if (!this.bookmarkPhone && !this.bookmarkBlocked) this.refreshDesk(generation);
                 }
-                for (const check of checks.filter(Boolean)) this.reconcile(...check);
-                for (const [key, item] of this.pending) {
-                    const routing = this.overview.routing_control;
-                    if (item.applied && routing.available && this.fresh(routing.age_ms)
-                        && (routing.pbx_epoch !== item.epoch
-                            || BigInt(routing.revision.split(':').at(-1)) >= BigInt(item.applied.split(':').at(-1)))) {
-                        this.pending.delete(key);
-                    }
-                }
-                this.save();
             } catch {
                 if (current()) this.at = -Infinity;
             } finally {
@@ -1272,60 +1301,52 @@
             }
         }
 
-        reconcile(key, id, result) {
-            const item = this.pending.get(key);
-            if (item?.id !== id) return;
+        reconcile(key, item, result) {
+            if (this.pending.get(key) !== item) return;
             const job = result.data.request;
-            if (job?.state === 'applied') {
-                item.applied = job.result_revision;
-            } else if (job?.state === 'rejected' || job?.state === 'expired'
-                || (result.status === 404 && result.data.error?.code === 'request_not_found'
-                    && Date.parse(this.overview?.generated_at) > Date.parse(item.expires) + 5000)) {
-                this.pending.delete(key);
-                this.notify(result.data.error?.message || 'Telefonie-Auftrag wurde nicht angewendet.', true);
-            } else if (result.status === 403 && result.data.error?.code === 'client_forbidden'
-                && this.overview?.routing_control.available && this.fresh(this.overview.routing_control.age_ms)
-                && Date.parse(this.overview.generated_at) > Date.parse(item.expires) + 5000) {
-                this.pending.delete(key);
-                this.notify('Auftrag in dieser Sitzung nicht mehr abrufbar. Die Haken zeigen die aktuelle Teilnahme.', true);
-            }
+            const error = result.data.error;
+            if (job) {
+                if (job.extension !== item.extension || job.route !== item.route || job.member !== !item.previous
+                    || (item.id && item.id !== job.request_id)) return;
+                item.id = job.request_id;
+                item.epoch = job.pbx_epoch;
+                item.expires = job.expires_at;
+                if (job.state === 'applied') item.applied = job.result_revision;
+                if (!['rejected','expired'].includes(job.state)) return;
+            } else if (result.status === 404 && error?.code === 'request_not_found'
+                && Date.now() < Date.parse(item.expires) + 5000) return;
+            else if (result.ok || result.status >= 500) return;
+            this.pending.delete(key);
+            if (error?.code === 'csrf_failed') this.csrf = null;
+            this.routingAccess = null;
+            this.notify(error?.message || 'Rufgruppenänderung wurde abgelehnt.', true);
         }
 
         async submit(extension, route) {
             const key = `${extension}/${route}`;
-            const ext = this.overview?.extensions.find(item => item.id === extension);
+            const ext = this.routingExtensions().find(item => item.id === extension);
             if (!Object.hasOwn(groups, route) || !ext || this.pending.has(key)) return;
             const allowed = this.permitted(ext, route);
-            const routing = this.overview.routing_control;
             if (allowed.hint || !this.csrf) {
                 this.lastMarkup = '';
                 this.paint();
                 return;
             }
-            const command = {
-                request_id: uuid(), client_id: allowed.clientId, extension, route, member: !allowed.member,
-                expected_revision: routing.revision, pbx_epoch: routing.pbx_epoch,
-                expires_at: new Date(Date.parse(this.overview.generated_at) + 30000).toISOString(),
-            };
-            const item = { id: command.request_id, previous: allowed.member, extension, route,
-                epoch: routing.pbx_epoch, expires: command.expires_at, started: Date.now(), sending: true };
+            const command = {extension, route, member:!allowed.member};
+            const item = {id:null, previous:allowed.member, extension, route, started:Date.now(), sending:true};
             this.pending.set(key, item);
             this.save();
             this.paint();
             try {
-                const result = await request('routing', { command, csrf: this.csrf });
-                this.reconcile(key, item.id, result);
-                const err = result.data.error;
-                if (!result.ok && !result.data.request && result.status < 500) {
-                    this.pending.delete(key);
-                    if (err?.code === 'csrf_failed') this.loseDesk(err);
-                    if (result.status === 403) this.routingAccess = null;
-                    this.notify(err?.message || 'Telefonie-Auftrag wurde abgelehnt.', true);
-                }
+                const result = await request('routing', {command, csrf:this.csrf});
+                this.reconcile(key, item, result);
             } catch {
-                // A lost POST response does not permit sending another command.
+                // Never repeat a POST. The middleware alone assigns the request ID.
             } finally {
                 item.sending = false;
+                if (!item.id && this.pending.has(key)) {
+                    this.notify('Ausgang unklar. Die aktuelle Rufgruppe wird neu abgerufen.', true);
+                }
                 this.save();
                 this.restart();
             }

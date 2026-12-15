@@ -1,5 +1,8 @@
 <?php
-/** App 3.9.5 · Persönliche Telefonwahl und unabhängiger GDT-Aufruf über die Middleware. */
+/**
+ * App 3.9.9 · Rufgruppen v2 über das Dienstrecht der Installation.
+ * App 3.9.5 · Persönliche Telefonwahl und unabhängiger GDT-Aufruf über die Middleware.
+ */
 declare(strict_types=1);
 
 ini_set('display_errors', '0');
@@ -217,24 +220,29 @@ function kft_same_origin(): bool
         && !isset($supplied['user']) && !isset($supplied['pass']);
 }
 
-/** Null denotes a legacy installation. A failed scope lookup never grants access. */
-function kft_routing_access(array $config, array $clients, string $workplace, string $url, string $token, array $defs): ?array
+/** Routing rights and membership come from the same authenticated snapshot. */
+function kft_routing_access($result, string $pbx, int $transit, array $defs): stdClass
 {
-    $pbx = $config['pbx_id'] ?? '';
-    if ($pbx === '') return null;
-    kft_require(kft_matches($pbx, $defs['PbxId'], $defs));
-    [$status, , $scope] = kft_middleware($url . '/api/v1/extension-routing/workplaces', $token, null);
-    if ($status === 501 && ($scope->error->code ?? null) === 'not_supported') return null;
-    kft_require($status === 200 && ($scope->schema_version ?? null) === 1 && ($scope->pbx_id ?? null) === $pbx
-        && is_bool($scope->remote_enabled ?? null) && in_array($scope->mode ?? null, ['all','selected'], true)
-        && is_array($scope->client_ids ?? null) && ($scope->mode !== 'all' || $scope->client_ids === []));
-    foreach ($scope->client_ids as $id) kft_require(kft_matches($id, $defs['ClientId'], $defs));
-    $mode = $config['workplace_mode'] ?? 'fon';
-    kft_require(in_array($mode, ['fon', 'all', 'selected'], true));
-    $localAllowed = ($mode !== 'selected' && $clients === []) || isset($clients[$workplace]);
-    $allowed = $scope->remote_enabled && $localAllowed
-        && ($scope->mode === 'all' || in_array($workplace, $scope->client_ids, true));
-    return ['client_id' => $allowed ? $workplace : null, 'pbx_id' => $pbx];
+    $view = kft_project($result, $defs['RoutingAccess'], $defs, true);
+    $routing = $view->routing_control;
+    $reason = !$view->granted ? 'routing_forbidden' : (!$view->remote_enabled ? 'global_disabled' : $routing->reason_code);
+    kft_require($view->pbx_id === $pbx && count(array_unique(array_column($routing->groups, 'id'))) === 2
+        && $view->reason_code === $reason && ($view->granted || !$view->extensions)
+        && $routing->pbx_epoch === $view->pbx_epoch && $routing->enabled === $view->remote_enabled);
+    if ($routing->available) {
+        kft_require(explode(':', $routing->revision)[1] === $view->pbx_epoch);
+        if ($routing->age_ms + $transit >= $routing->max_age_ms) {
+            kft_error('state_unknown', 'Rufgruppenstatus ist veraltet.', 503);
+        }
+    }
+    $seen = [];
+    foreach ($view->extensions as $ext) {
+        kft_require(!isset($seen[$ext->id]));
+        $seen[$ext->id] = true;
+    }
+    // The browser measures the entire round trip from the start of its fetch.
+    unset($view->pbx_id);
+    return $view;
 }
 
 /** The installation already provisions a private, writable config directory per inbox. */
@@ -654,8 +662,9 @@ function kft_store_desk(array $config, string $scope, string $action, stdClass $
 function kft_handle(): never
 {
     $action = $_GET['action'] ?? '';
-    $endpoints = ['bootstrap' => '', 'routing-access' => '', 'status' => '/api/v1/telephony/overview', 'routing' => '/api/v1/extension-routing',
-        'request' => '/api/v1/extension-routing/requests/'];
+    $routingBase = '/api/v2/extension-routing';
+    $endpoints = ['bootstrap' => '', 'status' => '/api/v1/telephony/overview',
+        'routing-access' => $routingBase . '/access', 'routing' => $routingBase, 'request' => $routingBase . '/requests/'];
     $contacts = in_array($action, ['contacts','save-contact','remove-contact'], true);
     $desk = $contacts || in_array($action, ['capabilities','select-phone','release-phone','desk','dial','patient','transfer','cancel','complete','call-request','history'], true);
     if ($desk) {
@@ -681,7 +690,8 @@ function kft_handle(): never
     $defs = $schema['$defs'] ?? [];
     kft_require(isset($defs['Overview'], $defs['RoutingCommand']));
     $clients = [];
-    foreach ($config['clients'] ?? [] as $client) {
+    // Only the historic telephone protocol needs a local extension mapping.
+    foreach (($desk || $action === 'bootstrap') ? ($config['clients'] ?? []) : [] as $client) {
         $client = kft_project((object)$client, $defs['AppClient'], $defs, true);
         kft_require(!isset($clients[$client->id]));
         $clients[$client->id] = $client;
@@ -692,17 +702,6 @@ function kft_handle(): never
         'use_strict_mode' => true,
     ]);
     $routingAction = in_array($action, ['routing-access', 'routing', 'request'], true);
-    $workplace = '';
-    if ($routingAction && !empty($config['pbx_id'])) {
-        // The editable Telefon field cannot attest a routing identity.
-        // A deployment can bind a named station in the web server (never an HTTP header).
-        $workplace = $_SERVER['KIENZLEFON_WORKPLACE_ID'] ?? getenv('KIENZLEFON_WORKPLACE_ID');
-        if ($workplace === false || $workplace === '') {
-            $_SESSION['kft_routing_station'] ??= 'app-' . bin2hex(random_bytes(16));
-            $workplace = $_SESSION['kft_routing_station'];
-        }
-        kft_require(kft_matches($workplace, $defs['ClientId'], $defs));
-    }
     if ($action === 'bootstrap') {
         $_SESSION['telephony_csrf'] ??= bin2hex(random_bytes(32));
         $csrf = $_SESSION['telephony_csrf'];
@@ -718,8 +717,7 @@ function kft_handle(): never
     $v2Session = !empty($_SESSION['kft_v2']);
     $phones = $_SESSION['kft_phones'][$config['pbx_id'] ?? ''] ?? [];
     session_write_close();
-    if ($action === 'routing-access' && empty($config['pbx_id'])) kft_reply(['legacy' => true]);
-    if ($routingAction && !empty($config['pbx_id']) && !is_string($csrf)) {
+    if ($routingAction && !is_string($csrf)) {
         kft_error('csrf_failed', 'Telefonie-Sitzung abgelaufen.', 403);
     }
     if (isset($config['asterisk_snapshot'])) {
@@ -752,12 +750,11 @@ function kft_handle(): never
         } else {
             try {
                 $command = kft_project(json_decode($raw, false, 16), $defs['RoutingCommand'], $defs, true);
-                kft_require(explode(':', $command->expected_revision)[1] === $command->pbx_epoch);
             } catch (UnexpectedValueException $error) {
                 kft_error('invalid_request', 'Ungültiger Telefonie-Auftrag.', 400);
             }
         }
-        $body = $raw;
+        $body = $desk ? $raw : json_encode($command, JSON_THROW_ON_ERROR);
     } elseif ($action === 'request') {
         $id = $_GET['request_id'] ?? '';
         if (!kft_matches($id, $defs['UUID'], $defs)) kft_error('invalid_request', 'Ungültige Auftrags-ID.', 400);
@@ -773,7 +770,6 @@ function kft_handle(): never
     kft_require(function_exists('curl_init'));
     $url = rtrim($url, '/');
     $headers = [];
-    $access = null;
     if ($desk) {
         // Detect directory mode before resolving any legacy bookmark or station.
         $pbx = $config['pbx_id'] ?? '';
@@ -872,16 +868,11 @@ function kft_handle(): never
         $body = json_encode($payload, JSON_THROW_ON_ERROR);
     }
     if ($routingAction) {
-        $access = kft_routing_access($config, $clients, $workplace, $url, $token, $defs);
-        if ($action === 'routing-access') kft_reply($access === null ? ['legacy' => true] : ['client_id' => $access['client_id']]);
-        if ($access !== null) {
-            if ($access['client_id'] === null || ($action === 'routing' && $command->client_id !== $workplace)) {
-                kft_error('client_forbidden', 'Diese Sitzung ist für Rufgruppen nicht freigegeben.', 403);
-            }
-            $headers = ['X-Kienzlefon-Pbx-Id: ' . $access['pbx_id'], 'X-Kienzlefon-Workplace: ' . $workplace];
-        } elseif ($action === 'routing' && !isset($clients[$command->client_id])) {
-            kft_error('client_forbidden', 'Keine Freigabe zum Ändern der Rufgruppen.', 403);
+        $pbx = $config['pbx_id'] ?? '';
+        if (!kft_matches($pbx, $defs['PbxId'], $defs)) {
+            kft_error('not_supported', 'Die Anlagenkennung für Rufgruppen fehlt oder ist ungültig.', 501);
         }
+        $headers = ['X-Kienzlefon-Pbx-Id: ' . $pbx];
     }
     [$status, $age, $result] = kft_middleware($url . $path, $token, $body, $headers);
     if ($desk) {
@@ -921,19 +912,24 @@ function kft_handle(): never
         if (($_GET['display'] ?? null) === '1') $view->ai_enabled = ($result->ai_enabled ?? false) === true;
         kft_reply($view);
     }
-    if ($status === 404 && !($result instanceof stdClass) && $action !== 'request') {
+    if ($action === 'routing-access' && $status === 200) {
+        kft_reply(kft_routing_access($result, $pbx, $age, $defs));
+    }
+    if ($status === 404 && $action !== 'request') {
         kft_error('not_supported', 'Middleware unterstützt diese Telefonie-Schnittstelle noch nicht.', 501);
     }
     kft_require(in_array($status, [200, 202, 400, 403, 404, 405, 409, 413, 415, 501, 503, 504], true));
-    if (is_object($result) && property_exists($result, 'request')) {
-        $answer = kft_project($result, $defs['CommandResponse'], $defs);
-        if ($answer->request !== null) {
-            kft_require(($answer->error == $answer->request->error)
-                && explode(':', $answer->request->expected_revision)[1] === $answer->request->pbx_epoch
-                && ($answer->request->result_revision === null || explode(':', $answer->request->result_revision)[1] === $answer->request->pbx_epoch)
-                && ($action !== 'request' || $answer->request->request_id === $id)
-                && ($action !== 'routing' || $answer->request->request_id === $command->request_id)
-                && ($access !== null ? $answer->request->client_id === $workplace : isset($clients[$answer->request->client_id])));
+    if (in_array($action, ['routing', 'request'], true) && isset($result->schema_version)) {
+        $answer = kft_project($result, $defs['CommandResponse'], $defs, true);
+        $job = $answer->request;
+        if ($job === null) {
+            kft_require($status >= 400 && $answer->error !== null);
+        } else {
+            kft_require($answer->error == $job->error
+                && explode(':', $job->expected_revision)[1] === $job->pbx_epoch
+                && ($job->result_revision === null || explode(':', $job->result_revision)[1] === $job->pbx_epoch)
+                && ($action === 'request' ? $job->request_id === $id :
+                    ($job->extension === $command->extension && $job->route === $command->route && $job->member === $command->member)));
         }
         kft_reply($answer, $status);
     }

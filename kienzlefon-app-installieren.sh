@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# v3.9.9 – GDT-Freigabe bei lokaler T2med-Middleware prüfen und reparieren.
 # v3.9.8 – Bookmark-Links mit geprüfter Nebenstellenwahl.
 # v3.9.7 – Schlüsselübergabe und SSH-Prüfung vor dem Start des Abholers.
 # v3.9.6 – Telefonmeldungen nach 30 Sekunden oder per × ausblenden.

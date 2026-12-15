@@ -1,7 +1,8 @@
-"""App 3.9.8 → T2med 1.8 → Fon 3.2, loopback only, synthetic calls.
+"""App → T2med → Fon with installation-wide routing, loopback only, synthetic calls.
 Point PYTHONPATH to the middleware tests/integration and KIENZLEFON_SOURCE to Fon.
 """
 import http.cookiejar
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -45,11 +46,11 @@ class AppDirectory(unittest.TestCase):
         self.addCleanup(self.proxy.terminate)
 
     def configure(self, gdt="", user=""):
-        self.settings.write_text("<?php $_SERVER['KIENZLEFON_WORKPLACE_ID']='laptop'; "
+        self.settings.write_text("<?php "
             "$_SERVER['KIENZLEFON_AUTH_USER']='" + user + "'; "
             "$_SERVER['KIENZLEFON_GDT_EXTENSION']='" + gdt + "'; return ['enabled'=>true,'pbx_id'=>'praxis',"
             "'middleware_url'=>'" + self.url + "','token_file'=>__DIR__.'/app','data_dir'=>__DIR__,"
-            "'clients'=>[['id'=>'laptop','label'=>'Alt','extension'=>'300']]];")
+            "'clients'=>[]];")
 
     def fetch(self, who, action, body=None):
         self.calls.synced = time.monotonic()
@@ -150,20 +151,74 @@ class AppDirectory(unittest.TestCase):
         self.assertEqual(self.api("desk")[0],409)
         self.assertEqual(self.desk("second")["extension"],"300")
 
+    def test_installation_routing_without_phone(self):
+        from kienzlefon.telephony_policy import Membership, RoutingPolicy
+        groups = {number: {route: Membership(True, number == "201", True, True)
+                           for route in ("normal", "specialist")} for number in ("201", "300")}
+        self.fon.config = replace(self.fon.config, routing_policy=RoutingPolicy(True, groups))
+        def tick():
+            self.fon.controller.refresh(self.fon.config)
+            self.calls.epoch = self.fon.epoch = self.fon.journal.load()["epoch"]
+        tick()
+        self.config["app_access"].update(workplace_mode="selected", allowed_clients=[])
+        self.setup_link()
+        for route in ("normal", "specialist"):
+            for member in (True, False):
+                status, access = self.fetch("first", "routing-access")
+                self.assertEqual(status, 200, access)
+                self.assertTrue(access["granted"] and access["routing_control"]["available"])
+                self.assertEqual(access["scope"], "installation")
+                self.assertEqual({row["id"] for row in access["extensions"]}, {"201","300"})
+                self.assertTrue(all(set(row) == {"id","routing"} for row in access["extensions"]))
+                cmd = dict(extension="300", route=route, member=member)
+                status, result = self.fetch("first", "routing", cmd)
+                self.assertIn(status, (200, 202), result)
+                self.assertNotIn("client_id", result["request"])
+                tick()
+                path = "request&request_id=" + result["request"]["request_id"]
+                status, result = self.fetch("second", path)
+                self.assertEqual(status, 200, result)
+                self.assertEqual(result["request"]["state"], "applied", result)
+                self.assertEqual("300" in self.plant.members[route], member)
+            status, result = self.fetch("second", "routing", dict(extension="201", route=route, member=False))
+            self.assertEqual(result["error"]["code"], "last_member", (status, result))
+            self.assertIn("201", self.plant.members[route])
+        cmd = dict(extension="300", route="normal", member=True)
+        cfg = self.fon.config
+        groups["300"]["normal"] = Membership(True, False, False, True)
+        tick()
+        self.assertEqual(self.fetch("first", "routing", cmd)[1]["error"]["code"], "admin_locked")
+        self.fon.config = replace(cfg, routing_policy=replace(cfg.routing_policy, remote_enabled=False))
+        self.assertFalse(self.fetch("second", "routing-access")[1]["remote_enabled"])
+        self.assertEqual(self.fetch("first", "routing", cmd)[1]["error"]["code"], "global_disabled")
+        self.fon.config = cfg
+        self.fon.links.administer(cfg, "approve", self.installation, None, web_changes={"permissions":{"routing":False}})
+        status, denied = self.fetch("second", "routing-access")
+        self.assertEqual(status, 200, denied)
+        self.assertFalse(denied["granted"])
+        self.assertEqual(denied["extensions"], [])
+        self.assertEqual(self.fetch("first", "routing", cmd)[0], 403)
+        self.assertEqual(self.fetch("second", path)[0], 403)
+        self.assertNotIn("300", self.plant.members["normal"])
+        self.assertEqual(self.choices, {})
+
     def test_routing_is_independent_of_revoked_directory_access(self):
         def routing():
-            return self.fetch("second","routing-access")[1]["client_id"]
-        self.assertEqual(routing(),"laptop")
+            status, data = self.fetch("second","routing-access")
+            self.assertEqual(status, 200, data)
+            self.assertNotIn("client_id", data)
+            self.assertTrue(data["granted"])
+        routing()
         self.choose("second","201")
-        self.assertEqual(routing(),"laptop")
+        routing()
         cfg = self.fon.config
         row, = self.fon.links.overview(cfg)
         self.fon.links.administer(cfg,"approve",self.installation,row["revision"],
-                                  self.scopes,row["clients"],directory_allowed=False)
+                                  self.scopes,directory_allowed=False)
         contract.wait_for(lambda: not self.raw("capabilities",dict(abfrage="telefonie"))[1].get("permissions"))
         self.assertEqual(self.api("desk",seat="second")[0],403)
         self.assertEqual(self.api("dial",dict(target_type="internal",target="300",request_id=contract.new_id()),seat="second")[0],409)
-        self.assertEqual(routing(),"laptop")
+        routing()
         self.assertEqual(self.actions,[])
 
     def test_authenticated_account_switch_and_second_login(self):

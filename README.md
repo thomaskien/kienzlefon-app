@@ -2,7 +2,11 @@
 
 Kompakte Web-App zur Bearbeitung eingehender JSON-Vorgänge aus der konfigurierten Inbox.
 
-[Installationspaket 3.9.8 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.8) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+[Installationspaket 3.9.9 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.9) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+
+**3.9.9** schaltet Normal und ROT unabhängig vom gewählten Telefon. Die
+Karten in „Abgeschlossen“ wachsen mit ihrem Inhalt. Bei lokaler
+T2med-Middleware prüft und repariert der Installer die GDT-Freigabe.
 
 **3.9.8** speichert die Nebenstelle wieder im Bookmark-Link. Beim Öffnen prüft
 die App die Nummer über die Middleware. Eine bereits bestätigte Auswahl bleibt
@@ -136,10 +140,12 @@ Für die manuelle Einrichtung eine Kopie der [Beispielkonfiguration](config/tele
 unter `/etc/kienzlefon-app/telephony-config.php` oder am PHP-seitig gesetzten
 Pfad `KIENZLEFON_TELEPHONY_CONFIG` ablegen. Die App startet mit deaktiviertem
 Proxy. Vor der Aktivierung die private Verbindung vom App-Host zur Middleware,
-den Dienstschlüssel und die dort freigegebenen Clients einrichten.
+den Dienstschlüssel und die passende Anlagenkennung `pbx_id` einrichten.
 Die Schlüsseldatei liegt außerhalb des Webroots, ist für PHP lesbar und hat
 Modus `0600`. Der Proxy braucht denselben Web-Zugriffsschutz wie die App.
-[Telefonievertrag v1.0.2](docs/telefonie-v1/HTTP.md)
+Die [Übersicht](docs/telefonie-v1/HTTP.md) bleibt auf v1. Die
+[Rufgruppenschaltung](docs/APP-UPDATE.md#rufgruppen-ab-399)
+verwendet v2.
 
 ### Telefonieren und Tastaturbedienung ab 3.9.1
 
@@ -192,7 +198,14 @@ Der Proxy erkennt den Modus über `practice/capabilities`. Er nutzt die Datei
 Für v2 muss `pbx_id` zur Anlage passen. Im bisherigen Arbeitsplatzmodus bleibt
 `KIENZLEFON_WORKPLACE_ID` als Vorgabe erhalten. Bei abweichenden alten Kennungen
 ist die Zuordnung in `clients` erforderlich. Die neue Telefonwahl braucht diese
-Liste nicht. Normal und ROT verwenden weiterhin den bisherigen Gruppenzugang.
+Liste nicht.
+
+**Normal und ROT** verwenden den Dienstzugang der App und die serverseitige
+`pbx_id`. Das Dienstrecht `routing` gilt für die Installation. Frühere
+Arbeitsplatzlisten, das gewählte Telefon und das GDT-Ziel haben keinen Einfluss.
+Der zentrale Schalter, die Rechte je Nebenstelle, Gruppe und Schaltrichtung
+sowie der Schutz des letzten Mitglieds bleiben wirksam. Ohne aktuelle
+Freigabe über die v2-Schnittstelle bleiben die Haken gesperrt.
 
 Der Proxy speichert Telefonbuch und Anrufliste mit PDO SQLite in `telefonie.sqlite`
 im privaten Konfigurationsverzeichnis neben der installierten SMS-Konfigurationsdatei.
@@ -474,7 +487,7 @@ Das Ziel ist, dass sensible JSON-Daten:
 Für den gemeinsamen Installer die Komponente im Projektordner `ionos` packen.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.8.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.9.tar.gz
 ```
 
 Die Aufrufe für Schlüsselvorbereitung vor dem Fon-Setup, Zielinstallation, Quellkanal und Update stehen in der [Anleitung für den gemeinsamen Installer](docs/INSTALLER.md).

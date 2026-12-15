@@ -1,4 +1,5 @@
-"""Telefonie-Setup 1.2 – Wechsel der Telefoniequelle nur nach ausdrücklicher Bestätigung."""
+"""Telefonie-Setup 1.3 – Anlagenkennung über die installationsweite Rufgruppenfreigabe prüfen.
+1.2 – Wechsel der Telefoniequelle nur nach ausdrücklicher Bestätigung."""
 import argparse
 import fcntl
 import getpass
@@ -108,23 +109,23 @@ def external_routing_policy(url, token):
     policy = {}
     if CONFIG.is_file():
         code = ("$c=require $argv[1]; echo json_encode(array_intersect_key($c, "
-                "array_flip(['clients','workplace_mode','pbx_id','data_dir'])), JSON_THROW_ON_ERROR);")
+                "array_flip(['clients','pbx_id','data_dir'])), JSON_THROW_ON_ERROR);")
         saved = subprocess.check_output(["runuser", "-u", "www-data", "--", "php", "-r", code, str(CONFIG)], timeout=5)
         policy = dict(json.loads(saved))
     target = urlsplit(url)
     connection = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
     conn = connection(target.hostname, target.port, timeout=4)
     try:
-        conn.request("GET", "/api/v1/extension-routing/workplaces", headers={"Authorization": "Bearer " + token})
+        conn.request("GET", "/api/v2/extension-routing/access", headers={"Authorization": "Bearer " + token})
         response = conn.getresponse()
         if response.status != 200:
             return policy  # An overview-only or older middleware may have no pairing.
         scope = json.loads(response.read(2 * 1024 * 1024 + 1))
-        if not isinstance(scope, dict) or scope.get("schema_version") != 1:
-            raise ValueError("Ungültige Arbeitsplatzfreigabe der Middleware.")
+        if not isinstance(scope, dict) or scope.get("schema_version") != 2 or scope.get("scope") != "installation":
+            raise ValueError("Ungültige Rufgruppenfreigabe der Middleware.")
         pbx = scope.get("pbx_id")
         if not isinstance(pbx, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", pbx):
-            raise ValueError("Ungültige Anlagenkennung in der Arbeitsplatzfreigabe.")
+            raise ValueError("Ungültige Anlagenkennung in der Rufgruppenfreigabe.")
         if policy.get("pbx_id") and policy["pbx_id"] != pbx:
             raise ValueError("Die Middleware gehört zu einer anderen als der eingerichteten Telefonanlage.")
         policy["pbx_id"] = pbx

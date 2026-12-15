@@ -1,9 +1,12 @@
 <?php
 /*
  * telepraxis-app.php
- * Version: 3.9.8
+ * Version: 3.9.9
  *
  * Fortgeführter Changelog (niemals entfernen, nur ergänzen):
+ * - v3.9.9: Karten in „Abgeschlossen“ behalten die für ihren Inhalt nötige Höhe.
+ *   Normal und ROT nutzen das Rufgruppenrecht der Installation. Der Installer
+ *   prüft die GDT-Freigabe bei lokaler T2med-Middleware und ergänzt fehlende Einträge.
  * - v3.9.8: Bookmark-Links enthalten wieder die gewählte Nebenstelle.
  *   Die App prüft sie vor der Übernahme über die Middleware.
  * - v3.9.7: Der Installer zeigt beide öffentlichen Schlüssel an und prüft
@@ -152,7 +155,7 @@ define('TELEPRAXIS_APP', true);
 require_once __DIR__ . '/telepraxis-sms.php';
 
 const TELEPRAXIS_APP_NAME = 'kienzlefon app';
-const TELEPRAXIS_APP_VERSION = '3.9.8';
+const TELEPRAXIS_APP_VERSION = '3.9.9';
 const TELEPRAXIS_INBOX_DIR = __DIR__ . DIRECTORY_SEPARATOR . 'inbox';
 const TELEPRAXIS_POLL_INTERVAL_MS = 5000;
 const TELEPRAXIS_DEFAULT_TIMEZONE = 'Europe/Berlin';
@@ -2275,7 +2278,7 @@ $isAdmin = tp_is_admin();
         .left-column .actions {
             margin-top: 0;
         }
-        .right-column .card { min-height: 230px; }
+        .right-column .card { min-height: 230px; flex-shrink: 0; }
         .card-topline {
             display: flex;
             align-items: baseline;

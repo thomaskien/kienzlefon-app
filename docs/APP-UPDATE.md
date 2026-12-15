@@ -6,6 +6,11 @@ Im Standardaufbau verwendet der [Modulinstaller](INSTALLER.md) den bisherigen
 Updater für die Praxis-App und übernimmt auch die Pflege eines Quellkanals.
 Das Modul erkennt die installierte Rolle selbst.
 
+Für die Rufgruppenschaltung zuerst Kienzlefon 3.2.3, dann die T2med-Middleware
+1.8.2 und zuletzt die App 3.9.9 aktualisieren. Die bestehende Kopplung bleibt
+erhalten. Bei gemeinsamer Installation prüft der App-Installer die
+[GDT-Freigabe](INSTALLER.md#gdt-freigabe-bei-lokaler-t2med-middleware).
+
 Ab 3.9.8 enthält **Bookmark-Link** die im Menü gewählte Nebenstelle.
 Frühere Links ohne Nummer lassen sich mit der gewünschten Auswahl neu erstellen.
 Beim Öffnen eines Links mit Nebenstelle 300 die Kopfzeile prüfen und neu laden.
@@ -258,11 +263,24 @@ benoetigen weder Rootrechte noch Netzwerkzugriff und versenden keine SMS.
 Der zusätzliche Test `python3 tests/test_app_package.py` baut temporäre
 Archive und gehört zur Paketprüfung.
 
-## Arbeitsplatztelefonie und T2med-Aktentreffer ab App 3.8
+## Rufgruppen ab 3.9.9
 
-Ab App 3.8.2 gilt die Arbeitsplatzfreigabe der gekoppelten Anlage für die Haken **Normal** und **ROT**. Bei „alle Arbeitsplätze“ und leeren Standardlisten genügt die bestehende Praxis-App-Sitzung. Die App liest die Freigabe auch beim Absenden und beim Ergebnisabruf. Die Haken folgen den je Rufgruppe erlaubten Schaltrichtungen.
+Die Haken **Normal** und **ROT** folgen der aktuellen Freigabe unter
+`GET /api/v2/extension-routing/access`. Der Proxy sendet den Basiszugang und
+`X-Kienzlefon-Pbx-Id` aus der Serverkonfiguration. Das bestehende Dienstrecht
+`routing` gilt installationsweit, auch wenn bisher `selected` mit einer
+leeren oder eingeschränkten Liste eingestellt war. Telefonwahl und GDT
+bleiben unabhängig. Bei fehlender Freigabe, veraltetem Stand oder einer
+älteren Schnittstelle bleibt das Schalten gesperrt.
 
-Für namentlich ausgewählte Plätze kann der Praxis-Webserver die FastCGI-/Servervariable `KIENZLEFON_WORKPLACE_ID` anhand seiner vertrauenswürdigen Arbeitsplatzzuordnung setzen, beispielsweise auf `201`. Ohne Zuordnung erhält die Sitzung eine vom App-Server erzeugte Kennung. Das frei editierbare Feld „Telefon“ (bis 3.8.2 „Platz“) bleibt dem eigenen Telefon und der Vorgangsbearbeitung zugeordnet. Eine bestehende App-Liste oder der explizite Modus `selected` schränkt die Anlagenfreigabe zusätzlich ein.
+Ein Klick sendet ausschließlich `extension`, `route` und `member` an
+`POST /api/v2/extension-routing`. Die Middleware ergänzt die technischen
+Auftragsdaten. Bei unklarem Ausgang fragt die App mit der erhaltenen
+`request_id` den Stand unter `GET /api/v2/extension-routing/requests/{request_id}`
+ab. Fehlt die ID, liest sie die aktuelle Mitgliedschaft erneut. Sie wiederholt
+den Schaltauftrag in keinem Fall automatisch.
+
+## Telefonie und T2med-Aktentreffer ab App 3.8
 
 App 3.8.1 und Middleware 1.5.8 zeigen gefundene Akten als „Nachname, Vorname“.
 Der Rufnummerndienst ergänzt die Namensfelder auch bei bereits gespeicherten

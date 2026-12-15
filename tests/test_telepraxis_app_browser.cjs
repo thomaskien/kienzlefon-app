@@ -9,6 +9,35 @@ const net = require('node:net');
 const http = require('node:http');
 const { randomBytes } = require('node:crypto');
 
+async function checkCompletedCards(context, base, initialList, callId) {
+    // A long completed list must scroll without squeezing recordings or actions into the next card.
+    const completedPage = await context.newPage();
+    const sample = initialList.entries.find(item => item.file === callId + '.json');
+    const completed = Array.from({length: 15}, (_, i) => ({
+        ...sample, file: `completed-${i}.json`, status: 'abgeschlossen', urgent: i === 0,
+    }));
+    await completedPage.route('**/telepraxis-app.php?ajax=list*', route =>
+        route.fulfill({json: {...initialList, entries: completed}}));
+    await completedPage.goto(base);
+    const cards = completedPage.locator('#right-body > .card');
+    await cards.last().waitFor();
+    assert.equal(await cards.count(), 15);
+    const assertCardLayout = async () => {
+        assert.ok(await cards.evaluateAll(items => {
+            const list = items[0].parentElement;
+            return list.scrollHeight > list.clientHeight && items.every(card =>
+                card.querySelector('.actions').getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom);
+        }), 'Alle Aktionen bleiben innerhalb ihrer Karte in Abgeschlossen');
+    };
+    await assertCardLayout();
+    await cards.first().locator('[data-toggle-recordings]').click();
+    assert.equal(await cards.first().locator('audio[controls]').count(), 3);
+    await assertCardLayout();
+    await cards.last().locator('[data-action="soft_delete"]').scrollIntoViewIfNeeded();
+    assert.ok(await completedPage.locator('#right-body').evaluate(list => list.scrollTop > 0));
+    await completedPage.close();
+}
+
 async function checkCallNotices(browser, site, base) {
     const page = await browser.newPage();
     await page.route(base, route => route.fulfill({ contentType:'text/html', body:`
@@ -96,7 +125,7 @@ async function checkCallNotices(browser, site, base) {
         let activeJob=false, aiEnabled=false, lookupDown=false;
         let overviewName = 'overview-current';
         let commands = [], confirm = false, lookups = [], answered = false;
-        let paired = false, normal203 = true, revision203 = 17;
+        let paired = false, normal203 = true, revision203 = 17, routingGranted = true;
         let checkExtensionLayout = false;
         let deskV2 = null, loseResponse = false, lastLookupId = null;
         let directory=false, stamp, selected=null, selections=0, releases=0, deskFailure=false;
@@ -220,20 +249,21 @@ async function checkCallNotices(browser, site, base) {
                 return;
             }
             if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(401).end('{}'); return; }
-            if (paired && req.url === '/api/v1/extension-routing/workplaces') {
-                res.end(JSON.stringify({schema_version:1, pbx_id:'praxis-a', mode:'all', client_ids:[], remote_enabled:true}));
-                return;
-            }
-            if (req.url === '/api/v1/telephony/overview') {
+            const access = req.url === '/api/v2/extension-routing/access';
+            if (req.url.startsWith('/api/v2/extension-routing')) {
                 assert.equal(req.headers['x-kienzlefon-workplace'],undefined);
-                assert.equal(req.headers['x-kienzlefon-pbx-id'],undefined);
-                if (overviewDown) { res.writeHead(503).end('{}'); return; }
+                assert.equal(req.headers['x-kienzlefon-pbx-id'],'praxis-a');
+            }
+            if (req.url === '/api/v1/telephony/overview' || access) {
+                if (!access) assert.equal(req.headers['x-kienzlefon-pbx-id'],undefined);
+                if (overviewDown || (access && !paired)) { res.writeHead(503).end('{}'); return; }
                 const overview = fixture(overviewName);
                 overview.ai_enabled=aiEnabled;
                 if (aiEnabled) overview.live_counters.ai=0;
                 overview.generated_at = new Date().toISOString();
                 overview.call_statistics.today.date = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
                 if (confirm) {
+                    revision203 = Math.max(revision203,18);
                     overview.routing_control.revision = overview.routing_control.revision.replace(/:17$/, ':18');
                     overview.extensions[0].routing.normal = false;
                 }
@@ -257,33 +287,40 @@ async function checkCallNotices(browser, site, base) {
                     }));
                 }
                 if (deskV2) overview.extensions=deskV2.extensions.map(e=>({...overview.extensions[0],id:e.id,label:e.label,state:'idle',state_age_ms:0}));
+                if (access) {
+                    const routing_control = overview.routing_control;
+                    return res.end(JSON.stringify({schema_version:2,scope:'installation',pbx_id:'praxis-a',
+                        pbx_epoch:routing_control.pbx_epoch,generated_at:overview.generated_at,
+                        granted:routingGranted,remote_enabled:true,migration_required:false,
+                        reason_code:routingGranted ? null : 'routing_forbidden',routing_control,
+                        extensions:routingGranted ? overview.extensions.map(({id,routing})=>({id,routing})) : []}));
+                }
                 overview.internal_channel = 'server-side-details';
                 res.end(JSON.stringify(overview));
                 return;
             }
-            if (req.method === 'POST' && req.url === '/api/v1/extension-routing') {
+            if (req.method === 'POST' && req.url === '/api/v2/extension-routing') {
                 const chunks = [];
                 for await (const chunk of req) chunks.push(chunk);
                 const command = JSON.parse(Buffer.concat(chunks));
+                assert.deepEqual(Object.keys(command).sort(),['extension','member','route']);
                 commands.push(command);
-                if (paired) {
-                    assert.equal(command.client_id, req.headers['x-kienzlefon-workplace']);
-                    assert.equal(req.headers['x-kienzlefon-pbx-id'], 'praxis-a');
-                    assert.equal(command.extension, '203');
+                const immediate = command.extension==='203';
+                const job = {...fixture(immediate ? 'request-applied' : 'request-accepted').request,...command};
+                delete job.client_id;
+                if (immediate) {
                     normal203 = command.member;
                     revision203++;
-                    const job = {...fixture('request-applied').request, ...command,
-                        result_revision:command.expected_revision.replace(/:\d+$/, ':' + revision203)};
-                    res.end(JSON.stringify({request:job, error:null}));
-                    return;
+                    job.result_revision = job.expected_revision.replace(/:\d+$/, ':' + revision203);
                 }
-                res.writeHead(202).end(JSON.stringify({request: {...fixture('request-accepted').request, ...command}, error: null}));
+                res.writeHead(immediate ? 200 : 202).end(JSON.stringify({schema_version:2,request:job,error:null}));
                 return;
             }
-            if (req.url === `/api/v1/extension-routing/requests/${commands[0]?.request_id}`) {
-                const [command] = commands;
+            if (req.url === '/api/v2/extension-routing/requests/'+fixture('request-accepted').request.request_id) {
                 lookups.push(req.url);
-                res.end(JSON.stringify({request: {...fixture(confirm ? 'request-applied' : 'request-accepted').request, ...command}, error: null}));
+                const job = {...fixture(confirm ? 'request-applied' : 'request-accepted').request, ...commands[0]};
+                delete job.client_id;
+                res.end(JSON.stringify({schema_version:2,request:job,error:null}));
                 return;
             }
             res.writeHead(404).end('{}');
@@ -542,6 +579,8 @@ async function checkCallNotices(browser, site, base) {
         assert.equal(await recordingCard.locator('audio').count(), 0);
 
         const initialList = await (await page.request.get(base + '?ajax=list')).json();
+        await checkCompletedCards(context, base, initialList, callId);
+
         assert.ok((await page.request.post(base, {form: {
             action: 'set_status', status: 'abgeschlossen', file: 'other.json', benutzer: 'Julia', csrf: initialList.csrf,
         }})).ok());
@@ -622,6 +661,12 @@ async function checkCallNotices(browser, site, base) {
         assert.match(await page.locator('[data-summary-key="heute"] strong').textContent(), /^\d+$/);
         const forbidden = new URL('telepraxis-telephony.php?action=routing', base);
         assert.equal((await page.request.post(forbidden.toString(), {data: fixture('routing-command'), headers: {Origin: 'https://foreign.example'}})).status(), 403);
+        assert.equal(await normal.isDisabled(),true,'Alte Middleware bleibt bei Rufgruppen schreibgeschützt');
+        const legacyConfig = fs.readFileSync(configFile, 'utf8');
+        paired = true;
+        fs.writeFileSync(configFile, `<?php return ['enabled'=>true,'pbx_id'=>'praxis-a','clients'=>[],
+            'middleware_url'=>'http://127.0.0.1:${middleware.address().port}','token_file'=>__DIR__.'/token'];`);
+        await page.waitForResponse(async res => res.url().includes('action=routing-access') && (await res.json()).scope==='installation');
         await normal.click();
         await page.waitForFunction(() => document.querySelector('[data-extension="201"][data-route="normal"]')?.disabled);
         assert.equal(await normal.isChecked(), true);
@@ -637,13 +682,8 @@ async function checkCallNotices(browser, site, base) {
         assert.equal(commands[0].extension, '201');
         assert.equal(commands[0].route, 'normal');
         assert.equal(commands[0].member, false);
-        assert.ok(lookups.every(url => url.endsWith(commands[0].request_id)));
+        assert.ok(lookups.length && lookups.every(url => url.endsWith(fixture('request-accepted').request.request_id)));
         confirm = false;
-        const legacyConfig = fs.readFileSync(configFile, 'utf8');
-        paired = true;
-        fs.writeFileSync(configFile, `<?php return ['enabled'=>true,'pbx_id'=>'praxis-a','clients'=>[],
-            'middleware_url'=>'http://127.0.0.1:${middleware.address().port}','token_file'=>__DIR__.'/token'];`);
-        await page.waitForResponse(async res => res.url().includes('action=routing-access') && Boolean((await res.json()).client_id));
         const normalPaired = page.getByRole('checkbox', {name:'Normal 203'});
         for (const expected of [false, true]) {
             await normalPaired.click();
@@ -654,6 +694,26 @@ async function checkCallNotices(browser, site, base) {
             assert.equal(commands.at(-1).member, expected);
             assert.equal(await page.getByRole('checkbox', {name:'ROT 203'}).isDisabled(), true);
         }
+        routingGranted=false;
+        const wait203=disabled=>page.waitForFunction(value=>document.querySelector('[data-extension="203"][data-route="normal"]')?.disabled===value,disabled);
+        await wait203(true);
+        assert.equal(await normalPaired.isChecked(),true);
+        routingGranted=true;
+        await wait203(false);
+        // Drop the reply after the server accepted the change. No invented request ID and no repeated POST.
+        const initialCommands=commands.length, initialLookups=lookups.length;
+        await page.route(/telepraxis-telephony[.]php[?]action=routing$/,async route=>{
+            await route.fetch();
+            await route.abort();
+        },{times:1});
+        await normalPaired.click();
+        await page.waitForFunction(()=>{
+            const box=document.querySelector('[data-extension="203"][data-route="normal"]');
+            return box && !box.disabled && !box.checked;
+        });
+        await page.waitForResponse(r=>r.url().includes('action=routing-access'));
+        assert.equal(commands.length,initialCommands+1);
+        assert.equal(lookups.length,initialLookups);
         paired = false;
         fs.writeFileSync(configFile, legacyConfig);
         overviewName = 'overview-statistics-gap';
