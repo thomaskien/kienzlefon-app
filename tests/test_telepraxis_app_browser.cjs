@@ -129,7 +129,7 @@ async function checkCallNotices(browser, site, base) {
         let checkExtensionLayout = false;
         let deskV2 = null, loseResponse = false, lastLookupId = null;
         let directory=false, stamp, selected=null, selections=0, releases=0, deskFailure=false;
-        let refuseSelection=false, refused=0;
+        let refuseSelection=false, refused=0, selectedGdt=false;
         let binding = null, overviewDown = false, deskReads = 0;
         middleware = http.createServer(async (req, res) => {
             res.setHeader('Content-Type', 'application/json');
@@ -142,6 +142,7 @@ async function checkCallNotices(browser, site, base) {
                 if (directory && action!=='lookup') {
                     assert.equal(chosen,undefined);
                     assert.equal(input.client_id,undefined);
+                    assert.equal(req.headers['x-kienzlefon-gdt-extension'],undefined);
                     if (action!=='capabilities' || input.extension) {
                         assert.equal(req.headers['x-kienzlefon-pbx-id'],'praxis-a');
                         assert.match(req.headers['x-kienzlefon-user'],/^[0-9a-f]{64}$/);
@@ -163,8 +164,16 @@ async function checkCallNotices(browser, site, base) {
                         const ext=action==='capabilities' ? input.extension || null : selected;
                         return res.end(JSON.stringify({call_control_version:2,phone_selection:'directory',extension:ext,
                             directory_available:true,phone_bound:!!ext,desk_available:!!ext,reason_code:ext ? null : 'phone_unselected',
-                            permissions:['read','dial','transfer'],gdt_available:false,gdt_reason_code:'gdt_unassigned',
+                            permissions:['read','dial','transfer'],gdt_available:!!ext,gdt_reason_code:ext ? null : 'gdt_unassigned',
+                            ...(selectedGdt?{gdt_mode:'selected_extension'}:{}),
                             ...(action==='select-phone'?{selection:stamp}:{})}));
+                    }
+                    if (action==='patient') {
+                        assert.ok(selectedGdt && selected);
+                        assert.equal(input.extension,selected);
+                        assert.deepEqual(Object.keys(input).sort(),['extension','number','patient_number','request_id']);
+                        workOrders.push(input);
+                        return res.end(JSON.stringify({request_id:input.request_id,gdt_extension:selected,status:'sent'}));
                     }
                     if (action==='desk') {
                         if (deskFailure) return res.writeHead(503).end(JSON.stringify({error:{code:'state_unavailable'}}));
@@ -1266,14 +1275,27 @@ async function checkCallNotices(browser, site, base) {
         await page.locator('[data-workplace-dial]:enabled').first().waitFor();
         assert.equal(await headerPhone.textContent(),'300');
         assert.equal(await announce.locator('[data-patient="57"]').isDisabled(),true);
+        const recordButton=announce.locator('[data-patient="57"]');
+        assert.match(await recordButton.getAttribute('title'),/Middleware aktualisieren/);
         assert.equal(await page.evaluate(()=>localStorage.getItem('kienzlefon_phone:'+location.pathname)),null);
+        selectedGdt=true;
         await ready(base);
         await page.locator('[data-workplace-dial]:enabled').first().waitFor();
         assert.equal(await headerPhone.textContent(),'300');
         assert.equal(selections,1);
+        const checkGdt=async extension=>{
+            const [answer]=await Promise.all([page.waitForResponse(r=>r.url().includes('action=patient')),recordButton.click()]);
+            const data=await answer.json();
+            assert.equal(data.status,'sent');
+            assert.equal(data.gdt_extension,extension);
+            assert.equal(workOrders.at(-1).patient_number,57);
+            assert.equal(workOrders.at(-1).extension,extension);
+        };
+        await checkGdt('300');
         deskFailure=true;
         await page.locator('#telephony-calls .pending').waitFor();
         assert.equal(await headerPhone.textContent(),'300');
+        assert.equal(await recordButton.isDisabled(),true);
         deskFailure=false;
         await page.locator('[data-workplace-dial]:enabled').first().waitFor();
         assert.equal(selections,1);
@@ -1282,6 +1304,7 @@ async function checkCallNotices(browser, site, base) {
         await page.locator('#save-workplace-btn-menu').click();
         await page.waitForFunction(()=>document.querySelector('#header-summary [data-summary-key="platz"] strong')?.textContent==='201');
         await page.locator('#menu-toggle-btn').click();
+        await checkGdt('201');
         await page.keyboard.press('t');
         await Promise.all([page.waitForResponse(r=>r.url().includes('action=dial')),page.locator('[data-dial="300"]:enabled').click()]);
         assert.equal(workOrders.at(-1).target_type,'internal');
@@ -1292,6 +1315,8 @@ async function checkCallNotices(browser, site, base) {
         await page.locator('select#workplace-input-menu').selectOption('');
         await page.locator('#save-workplace-btn-menu').click();
         await page.waitForFunction(()=>document.querySelector('#header-summary [data-summary-key="platz"] strong')?.textContent==='—');
+        assert.equal(await recordButton.isDisabled(),true);
+        assert.match(await recordButton.getAttribute('title'),/Telefon auswählen/);
         assert.equal(releases,1);
         assert.equal(selections,2);
 

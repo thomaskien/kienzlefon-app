@@ -1,6 +1,6 @@
 # Komponente kienzlefon-app
 
-## App 3.9.9 und Modulschnittstelle 1
+## App 3.9.10 und Modulschnittstelle 1
 
 Das Modul kann allein oder über den Kienzle-Universalinstaller ab 1.13 laufen.
 Im vollständig entpackten Verzeichnis `kienzlefon-app` öffnet der erste Befehl
@@ -153,8 +153,8 @@ auf dem Middleware-Server. Quellkanäle und Formularempfang ändern Samba nicht.
 
 `--pruefen` meldet Reparaturbedarf ohne Änderungen. `--status` liefert
 weiterhin den Modulstatus. Für eine erneute Prüfung mit Reparatur im
-App-Menü unter `--konfigurieren` Punkt 1 wählen. Für den Aktenaufruf
-bleibt die Zuordnung des jeweiligen T2med-Rechners erforderlich.
+App-Menü unter `--konfigurieren` Punkt 1 wählen. Die Middleware kann weitere
+nummerierte Unterordner beim [Aktenaufruf](#aktenaufruf) selbst erstellen.
 
 ## Telefonwahl ab 3.9.5
 
@@ -195,14 +195,32 @@ persönliche Anmeldungen verwenden. Nach Sitzungsende erneut auswählen.
 Die gemeinsame Kontaktliste bleibt erhalten. Die Anrufliste ist je Anlage,
 Benutzer und Wahl getrennt.
 
-**Aktenaufruf.** Der Webserver muss dem App-Proxy die am jeweiligen Rechner in
-T2med eingestellte GDT-Nebenstelle als `KIENZLEFON_GDT_EXTENSION` übergeben.
-Die Variable muss aus einer vertrauenswürdigen serverseitigen Zuordnung stammen.
-Sie darf weder vom Browser gesteuert noch aus dem gewählten Telefon abgeleitet
-werden. Bei GDT-Ziel 201 und gewähltem Telefon 300
-geht die Akte an 201 und der Anruf beginnt an 300. Die App kann lokale Einstellungen
-des T2med-Programms nicht selbst auslesen. Ohne eindeutige GDT-Zuordnung bleibt
-die Telefonie nutzbar. Änderungen an der Zuordnung nach Neuladen prüfen.
+### Aktenaufruf
+
+Ab App 3.9.10 und T2med-Middleware 1.8.3 entspricht der GDT-Unterordner im
+Verzeichnismodus der bestätigten Nummer unter **Telefon**. Bei Auswahl der
+externen Nebenstelle 300 bleibt die Nummer im Ordnernamen ebenfalls `300`.
+Führende Nullen bleiben erhalten. Die bisherige Webservervariable
+`KIENZLEFON_GDT_EXTENSION` und separate Rechnerzuordnungen entfallen für die App.
+
+Beim Klick auf einen Patientennamen sendet der Proxy die Nummer aus der
+geschützten Sitzung mit den gleichen Benutzer- und Auswahlwerten wie beim
+Telefonstatus. Die Middleware prüft den Patiententreffer und die aktuelle
+Auswahl. Erst danach legt sie einen fehlenden Unterordner an und schreibt die
+Datei. Für 300 lautet der Standardpfad `/srv/kienzlefon-GDT/300/AUFRUFi.gdt`.
+Die Telefonwahl allein erzeugt keine Datei.
+
+T2med muss auf dem gewünschten Rechner den **zu dieser Nebenstelle gehörenden
+Importordner** überwachen. Bei früher individuell benannten Verzeichnissen
+die Einstellung in T2med prüfen. Die Bestätigung der App bezieht sich auf die
+Dateiübergabe. Der eigenständige Anrufmonitor behält seine eigenen Ziele.
+
+Bei fehlender Telefonwahl oder ohne `gdt_mode="selected_extension"` bleibt
+der Aktenaufruf gesperrt. Zuerst die Middleware, dann die App aktualisieren.
+Funktioniert die Übergabe trotz Auswahl nicht, die Schreibrechte des
+Dienstkontos `kienzlefon-t2med` am Stammordner und am Ziel prüfen.
+
+### Weitere Telefonieeinstellungen
 
 **Bisheriger Modus.** Bis zur Umstellung bleibt die vorhandene
 Arbeitsplatzkopplung erhalten. Bei abweichenden Kennungen wie `laptop` für
@@ -235,7 +253,7 @@ erteilen keine Gesprächsberechtigung.
 Im Projektordner `ionos` unter macOS oder Linux mit Bash und Python 3 ausführen. Das Ausgabeverzeichnis muss existieren.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.9.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.10.tar.gz
 ```
 
 Die Komponenten-ID und das oberste Archivverzeichnis heißen `kienzlefon-app`.
@@ -250,7 +268,7 @@ Nach der Vergabe der Inbox-Gruppe startet das Zielsetup die laufenden Apache-, n
 Auf jedem beteiligten Linux-Host dieselbe Paketversion außerhalb des Webroots entpacken. Die folgenden Befehle verwenden beispielhaft `/opt/installer` als vorhandenes Entpackverzeichnis. `kanal1` durch den lokalen Zielbenutzer ersetzen und für beide Aufrufe auf dem App-Zielsystem beibehalten.
 
 ```bash
-sudo tar -xzf /absoluter/pfad/kienzlefon-app-3.9.9.tar.gz -C /opt/installer
+sudo tar -xzf /absoluter/pfad/kienzlefon-app-3.9.10.tar.gz -C /opt/installer
 PAKET=/opt/installer/kienzlefon-app
 ZIELBENUTZER=kanal1
 ```

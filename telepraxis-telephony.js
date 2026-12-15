@@ -1,4 +1,4 @@
-/* Browser client for the same-origin telephony proxy. */
+/* 3.9.10 · Aktenaufruf nur für die bestätigte persönliche Nebenstelle. */
 (() => {
     'use strict';
     const endpoint = 'telepraxis-telephony.php';
@@ -65,8 +65,8 @@
         phone_forbidden:'Telefonsteuerung nicht freigegeben.',
         selection_changed:'Telefonwahl geändert. Bitte erneut auswählen.',
         phone_removed:'Nebenstelle entfernt oder neu angelegt. Bitte erneut auswählen.',
-        gdt_unassigned:'Für diesen Rechner ist kein GDT-Ziel eingerichtet.',
-        gdt_ambiguous:'Das GDT-Ziel dieses Rechners ist nicht eindeutig.',
+        gdt_unassigned:'Für den Aktenaufruf bitte ein Telefon auswählen.',
+        gdt_update_required:'Für den Aktenaufruf bitte die T2med-Middleware aktualisieren.',
         workplace_unassigned:'Kein Telefon zugeordnet.',
         workplace_forbidden:'Die Middleware hat das gewählte Telefon nicht bestätigt.',
         directory_unavailable:'Nebenstellenstatus nicht verfügbar.',
@@ -440,7 +440,7 @@
             this.selectedPhone = caps.extension || '';
             this.station = caps.phone_bound ? caps.extension : null;
             this.directoryAvailable = caps.directory_available;
-            this.gdt = caps.gdt_available;
+            this.gdt = caps.gdt_mode === 'selected_extension' && caps.gdt_available === true;
             this.gdtReason = caps.gdt_reason_code;
             this.rights = caps.permissions;
             this.capabilities = caps.desk_available && !caps.reason_code ? caps : null;
@@ -650,24 +650,38 @@
             if (id && this.overview?.extensions.some(ext => ext.id === id)) this.pickExtension(id);
         }
 
+        patientProblem() {
+            if (this.bookmarkPhone || this.bookmarkBlocked || !this.selectedPhone) return deskProblems.gdt_unassigned;
+            if (!this.gdt) return deskProblems[this.gdtReason] || 'Aktenaufruf nicht verfügbar.';
+            if (this.toggle.checked && !this.deskReady()) return 'Telefonstatus nicht bestätigt.';
+            return '';
+        }
+
         async openPatient(fields) {
-            if (!this.gdt) return this.notify(deskProblems[this.gdtReason] || 'Kein GDT-Ziel eingerichtet.',true);
+            const problem = this.patientProblem();
+            if (problem) return this.notify(problem,true);
             const revision = this.phoneRevision;
+            const extension = this.selectedPhone;
+            const id = uuid();
             this.working = true;
             this.paint();
             try {
                 const result = await request('patient',{csrf:this.csrf,
-                    command:{...fields,phone_revision:revision,request_id:uuid()}});
-                if (revision !== this.phoneRevision) return;
+                    command:{...fields,extension,phone_revision:revision,request_id:id}});
+                if (revision !== this.phoneRevision || extension !== this.selectedPhone) return;
                 if (!result.ok) {
                     const error = result.data.error;
-                    if (['gdt_unassigned','gdt_ambiguous'].includes(error?.code)) {
+                    if (['gdt_unassigned','gdt_update_required'].includes(error?.code)) {
                         this.gdt = false;
                         this.gdtReason = error.code;
-                    } else if (['csrf_failed','selection_changed'].includes(error?.code)) this.loseDesk(error);
+                        this.capabilities = null;
+                    } else if (['csrf_failed','unauthenticated',...choiceLost].includes(error?.code)) this.loseDesk(error);
                     return this.notify(error?.message || 'Aktenaufruf nicht bestätigt.',true);
                 }
-                this.notify(result.data.message || 'Aktenaufruf übergeben.');
+                if (result.data.status !== 'sent' || result.data.gdt_extension !== extension || result.data.request_id !== id) {
+                    return this.notify('Aktenaufruf nicht bestätigt.',true);
+                }
+                this.notify(result.data.message || 'GDT-Datei an T2med übergeben.');
             } catch {
                 this.notify('Aktenaufruf nicht bestätigt.',true);
             } finally {
@@ -1138,10 +1152,10 @@
             for (const button of document.querySelectorAll('[data-workplace-dial], [data-patient]')) {
                 const dial = button.dataset.workplaceDial;
                 const gdt = this.directory && !dial;
-                const blocked = gdt ? !this.gdt : this.bookmarkPhone || this.bookmarkBlocked ||
+                const hint = gdt ? this.patientProblem() : '';
+                const blocked = gdt ? Boolean(hint) : this.bookmarkPhone || this.bookmarkBlocked ||
                     (checkDesk && (dial ? !this.canTarget(cleanNumber(dial)) : !this.deskReady()));
                 if (gdt) {
-                    const hint = this.gdt ? '' : deskProblems[this.gdtReason] || 'Aktenaufruf nicht verfügbar.';
                     if (button.title !== hint) button.title = hint;
                 }
                 const disabled = Boolean(this.working || blocked);

@@ -40,7 +40,7 @@ class Commands(unittest.TestCase):
     def test_module_directory_and_bash_from_other_directory(self):
         self.assertEqual(set((self.package / "scripts/app-dateien.txt").read_text().splitlines()), PAYLOAD)
         meta = api.inspect_package(self.package)
-        self.assertEqual(meta["version"], "3.9.9")
+        self.assertEqual(meta["version"], "3.9.10")
         self.assertEqual(meta["schnittstelle"], 1)
         self.assertEqual(set(meta["funktionen"]), set(api.FEATURES))
         before = digest_tree(self.package)

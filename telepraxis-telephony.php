@@ -1,5 +1,6 @@
 <?php
 /**
+ * App 3.9.10 · Aktenaufruf über die bestätigte persönliche Telefonwahl.
  * App 3.9.9 · Rufgruppen v2 über das Dienstrecht der Installation.
  * App 3.9.5 · Persönliche Telefonwahl und unabhängiger GDT-Aufruf über die Middleware.
  */
@@ -478,10 +479,16 @@ function kft_directory_caps(stdClass $result, ?string $expected, int $revision):
     $reason = !$result->directory_available ? 'directory_unavailable' :
         (!in_array('read',$result->permissions,true) ? 'phone_forbidden' : ($expected === null ? 'phone_unselected' : null));
     kft_require($result->reason_code === $reason);
-    // In particular, never pass through selection from select-phone.
-    return ['phone_revision'=>$revision] + array_intersect_key((array)$result, array_flip([
+    // Older middleware can report a different, PC-bound destination. Never use it
+    // for the selected phone, even when it reports gdt_available=true.
+    $selectedMode = ($result->gdt_mode ?? null) === 'selected_extension';
+    $ready = $selectedMode && $result->gdt_available && $reason === null && $expected !== null;
+    return ['phone_revision'=>$revision, 'gdt_mode'=>$selectedMode ? 'selected_extension' : null,
+        'gdt_available'=>$ready, 'gdt_reason_code'=>$ready ? null :
+            ($selectedMode ? 'gdt_unassigned' : 'gdt_update_required')
+    ] + array_intersect_key((array)$result, array_flip([
         'call_control_version','phone_selection','permissions','directory_available','extension',
-        'phone_bound','desk_available','reason_code','gdt_available','gdt_reason_code'
+        'phone_bound','desk_available','reason_code'
     ]));
 }
 
@@ -492,8 +499,10 @@ function kft_directory_error(string $code, int $status): never
         'selection_changed' => 'Telefonwahl geändert. Bitte die Nebenstelle erneut auswählen.',
         'phone_forbidden' => 'Telefonsteuerung nicht freigegeben.',
         'phone_unselected' => 'Bitte ein Telefon auswählen.',
-        'gdt_unassigned' => 'Für diesen Rechner ist kein GDT-Ziel eingerichtet.',
-        'gdt_ambiguous' => 'Das GDT-Ziel dieses Rechners ist nicht eindeutig.',
+        'gdt_unassigned' => 'Für den Aktenaufruf bitte ein Telefon auswählen.',
+        'gdt_update_required' => 'Für den Aktenaufruf bitte die T2med-Middleware aktualisieren.',
+        'gdt_unavailable' => 'GDT-Datei konnte nicht übergeben werden. Zielordner und Schreibrechte prüfen.',
+        'gdt_unconfirmed' => 'Die Übergabe der GDT-Datei wurde nicht bestätigt.',
         'invalid_target' => 'Dieses Rufziel ist nicht freigegeben.',
         'extension_busy' => 'Das Telefon ist belegt.',
         'call_conflict' => 'Der Gesprächsstand hat sich geändert.',
@@ -530,8 +539,6 @@ function kft_directory(array $config, string $url, string $token, string $pbx, s
                        string $action, string $operation, stdClass $data, array $defs): never
 {
     $auth = kft_server_value('KIENZLEFON_AUTH_USER');
-    $gdt = kft_server_value('KIENZLEFON_GDT_EXTENSION');
-    if (!kft_matches($gdt,$defs['ExtensionId'],$defs)) $gdt = '';
     session_start();
     if (($_SESSION['telephony_csrf'] ?? null) !== $csrf) kft_error('csrf_failed','Telefonie-Sitzung abgelaufen.',403);
     $prior = $_SESSION['kft_directory'][$pbx] ?? [];
@@ -552,17 +559,20 @@ function kft_directory(array $config, string $url, string $token, string $pbx, s
     $probe = $action === 'capabilities';
     if (!$probe && ($data->phone_revision ?? null) !== $revision) kft_directory_error('selection_changed',409);
     $headers = ['X-Kienzlefon-Pbx-Id: '.$pbx, 'X-Kienzlefon-User: '.$user];
-    if (($patient || $probe || $select || $release) && $gdt !== '') $headers[] = 'X-Kienzlefon-GDT-Extension: '.$gdt;
     if ($select) {
         $ext = $data->extension ?? null;
         if (!is_string($ext) || !kft_matches($ext,$defs['ExtensionId'],$defs)) kft_error('invalid_request','Ungültige Nebenstelle.',400);
-    } elseif (!$patient) {
+    } else {
+        if ($patient && $ext === null) kft_directory_error('gdt_unassigned',409);
         if (!$probe && ($data->extension ?? null) !== $ext) kft_directory_error('selection_changed',409);
+        if ($patient && !($prior['gdt_ready'] ?? false)) {
+            kft_directory_error($prior['gdt_reason'] ?? 'gdt_unassigned',409);
+        }
         if ($ext !== null) $headers[] = 'X-Kienzlefon-Selection: '.$prior['selection'];
         elseif (!$probe) kft_directory_error('phone_unselected',409);
     }
     $payload = $probe ? ['abfrage'=>'telefonie'] : [];
-    if (!$patient && $ext !== null) $payload['extension'] = $ext;
+    if ($ext !== null) $payload['extension'] = $ext;
     $payload += kft_fields($operation,$data,2);
     [$status, , $result] = kft_middleware($url.'/api/v1/practice/'.$operation, $token,
         json_encode($payload,JSON_THROW_ON_ERROR), $headers);
@@ -570,9 +580,9 @@ function kft_directory(array $config, string $url, string $token, string $pbx, s
     if ($status !== 200 || !is_object($result) || isset($result->error)) {
         $code = $result->error->code ?? 'state_unavailable';
         if (!is_string($code) || !preg_match('/^[a-z_]{1,48}$/D',$code)) $code = 'state_unavailable';
-        if (!$patient && !$select && ($code === 'selection_changed' || $code === 'phone_removed'
-            || ($code === 'phone_forbidden' && ($probe || $operation === 'desk')))) {
-            unset($prior['selection'],$prior['extension']);
+        if (!$select && ($code === 'selection_changed' || $code === 'phone_removed'
+            || ($code === 'phone_forbidden' && ($probe || $patient || $operation === 'desk')))) {
+            unset($prior['selection'],$prior['extension'],$prior['gdt_ready'],$prior['gdt_reason']);
             $prior['revision']++;
             $_SESSION['kft_directory'][$pbx] = $prior;
         }
@@ -596,17 +606,22 @@ function kft_directory(array $config, string $url, string $token, string $pbx, s
         }
         if (!$probe) {
             $caps['phone_revision'] = ++$prior['revision'];
-            $_SESSION['kft_directory'][$pbx] = $prior;
         }
+        $prior['gdt_ready'] = $caps['gdt_available'];
+        $prior['gdt_reason'] = $caps['gdt_reason_code'];
+        $_SESSION['kft_directory'][$pbx] = $prior;
         session_write_close();
         kft_reply($caps);
     }
     session_write_close();
     kft_directory_public($result);
     if ($patient) {
-        kft_require($gdt !== '' && ($result->gdt_extension ?? null) === $gdt
-            && isset($data->request_id) && ($result->request_id ?? null) === $data->request_id);
-        kft_reply($result);
+        if (($result->status ?? null) !== 'sent' || ($result->gdt_extension ?? null) !== $ext
+            || !is_string($data->request_id ?? null) || ($result->request_id ?? null) !== $data->request_id) {
+            kft_directory_error('gdt_unconfirmed',503);
+        }
+        kft_reply(['status'=>'sent','gdt_extension'=>$ext,'request_id'=>$data->request_id,
+            'message'=>'GDT-Datei für Nebenstelle '.$ext.' an T2med übergeben.']);
     }
     kft_require(($result->extension ?? null) === $ext);
     $scope = 'directory:'.hash('sha256',$pbx."\0".$user."\0".$prior['selection']);

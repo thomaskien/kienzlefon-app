@@ -1,5 +1,26 @@
 # Changelog der kienzlefon app
 
+## [3.9.10](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.10) · 16. Dezember 2026
+
+### Aktenaufruf über die gewählte Nebenstelle
+
+- Ein Klick auf den Patientennamen verwendet jetzt das unter **Telefon**
+  bestätigte Ziel. Damit funktioniert der Aktenaufruf im Verzeichnismodus
+  auch ohne eine separate GDT-Zuordnung im Webserver.
+- Die Middleware legt einen fehlenden Unterordner beim ersten gültigen
+  Aktenaufruf an. Für die externe Nebenstelle 300 lautet der Standardpfad in
+  der Freigabe `300/AUFRUFi.gdt`. Allein die Telefonwahl erzeugt keine Datei.
+- Nach einem Telefonwechsel werden veraltete Aufrufe abgewiesen. Die App
+  bestätigt die Übergabe erst, wenn die Middleware die passende Nebenstelle
+  und Auftragsnummer zurückmeldet.
+
+Zuerst die [T2med-Middleware 1.8.3](https://github.com/thomaskien/kienzlefon-t2med/releases/tag/v1.8.3)
+und dann die App aktualisieren. T2med muss den nummerierten Ordner der
+gewählten Nebenstelle überwachen. Die Einstellungen des eigenständigen
+Anrufmonitors bleiben erhalten.
+
+[Installationspaket](https://github.com/thomaskien/kienzlefon-app/releases/download/v3.9.10/kienzlefon-app-3.9.10.tar.gz) · [SHA-256-Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/download/v3.9.10/kienzlefon-app-3.9.10.tar.gz.sha256) · [Update-Anleitung](docs/APP-UPDATE.md) · [Änderungen seit 3.9.9](https://github.com/thomaskien/kienzlefon-app/compare/v3.9.9...v3.9.10)
+
 ## [3.9.9](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.9) · 15. Dezember 2026
 
 ### Rufgruppen ohne Arbeitsplatzbindung

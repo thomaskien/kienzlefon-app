@@ -2,7 +2,12 @@
 
 Kompakte Web-App zur Bearbeitung eingehender JSON-Vorgänge aus der konfigurierten Inbox.
 
-[Installationspaket 3.9.9 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.9) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+[Installationspaket 3.9.10 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.10) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+
+**3.9.10** verwendet die gewählte Nebenstelle als GDT-Ziel. Beim Klick auf
+einen Patientennamen legt die T2med-Middleware ab 1.8.3 den Ordner bei Bedarf
+an. Bei Telefon 300 lautet der Standardpfad `300/AUFRUFi.gdt` in der
+GDT-Freigabe. Zuerst die Middleware und dann die App aktualisieren.
 
 **3.9.9** schaltet Normal und ROT unabhängig vom gewählten Telefon. Die
 Karten in „Abgeschlossen“ wachsen mit ihrem Inhalt. Bei lokaler
@@ -22,7 +27,7 @@ für laufende Rücksprachen bleiben sichtbar.
 
 **3.9.5** unterstützt die persönliche Telefonwahl mit Kienzlefon 3.2 und
 T2med-Middleware 1.8. In der Kopfzeile steht nur die Nummer oder ein Gedankenstrich.
-Die Akte öffnet sich über das GDT-Ziel des Rechners. Hinweise zur Umstellung
+Hinweise zur Umstellung
 stehen in der [Installationsanleitung](docs/INSTALLER.md#telefonwahl-ab-395).
 
 **3.9.4** lässt alle Benutzer ihr eigenes Telefon aus der Nebenstellenliste auswählen.
@@ -85,7 +90,7 @@ Sobald alle Teilanliegen erledigt sind, schließt **Fertig** den Kasten ab.
 Die Eingabestruktur steht im [Vertrag für Mehrfach-Anliegen](docs/vorgang-v1/ANLIEGEN.md).
 Kommentare, Statusänderungen, Papierkorb-Aktionen und SMS werden dem Benutzer
 zugeordnet. Für Bearbeitungsaktionen ist ein Benutzer erforderlich.
-Der Aktenaufruf im Verzeichnismodus braucht ein eindeutiges GDT-Ziel.
+Für den Aktenaufruf im Verzeichnismodus unter **Telefon** eine Nebenstelle wählen.
 
 Der Button **Bookmark-Link** berücksichtigt die aktuell ausgefüllten Felder.
 Ein Benutzer oder eine Nebenstelle allein genügt.
@@ -102,7 +107,8 @@ die bereits bestätigte Telefonwahl bei. Der Parameter `arbeitsplatz` gibt die
 gewünschte Nebenstelle vor. Die App prüft die Nummer im aktuellen Verzeichnis
 und lässt die Middleware einen Wechsel bestätigen. Ein Link von einer fremden
 Webseite kann das Telefon nicht umstellen. Das Öffnen löst keinen Anruf aus.
-GDT-Ziel, Rufgruppenrechte und Anmeldung bleiben unabhängig. Die bisherige
+Das GDT-Ziel folgt der bestätigten Nummer. Rufgruppenrechte und Anmeldung
+bleiben unverändert. Die bisherige
 Telefonie ohne Control v2 unterstützt weiterhin Kennungen wie `empfang-1`.
 
 Die App lädt die Daten regelmäßig neu und eignet sich damit für den laufenden Einsatz im Praxisalltag.
@@ -190,8 +196,9 @@ Benutzerwechsel Telefon abwählen oder getrennte Browserprofile verwenden.
 
 Die Übersicht verwendet den Basiszugang. Die App sperrt Telefonaktionen bei Ausfall
 oder veraltetem Stand. Nach einer unklaren Wahlantwort prüft sie den ursprünglichen
-Auftrag über seine ID. Der Aktenaufruf hat im Verzeichnismodus ein unabhängiges
-GDT-Ziel. Ein fehlendes oder mehrdeutiges Ziel sperrt nur den Aktenaufruf.
+Auftrag über seine ID. Beim Klick auf einen Patientennamen prüft die Middleware
+die Auswahl und den Patiententreffer. T2med muss den zur Nebenstelle passenden
+Importordner überwachen. [Einrichtung des Aktenaufrufs](docs/INSTALLER.md#aktenaufruf)
 
 Der Proxy erkennt den Modus über `practice/capabilities`. Er nutzt die Datei
 `<token_file>.workplace` und für die separate Rufnummernsuche `<token_file>.lookup`.
@@ -487,7 +494,7 @@ Das Ziel ist, dass sensible JSON-Daten:
 Für den gemeinsamen Installer die Komponente im Projektordner `ionos` packen.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.9.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.10.tar.gz
 ```
 
 Die Aufrufe für Schlüsselvorbereitung vor dem Fon-Setup, Zielinstallation, Quellkanal und Update stehen in der [Anleitung für den gemeinsamen Installer](docs/INSTALLER.md).

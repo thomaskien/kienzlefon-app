@@ -123,7 +123,7 @@ class AppDirectory(unittest.TestCase):
     def test_isolated_history_tabs_and_gdt(self):
         old = self.choices['laptop'][1]
         patient = dict(number="0233198877",patient_number=123,request_id=contract.new_id())
-        self.assertEqual(self.api("patient",patient)[1]["error"]["code"], "gdt_unassigned")
+        self.assertTrue(self.fetch("laptop","capabilities",{})[1]["gdt_available"])
         request = dict(target_type="external", target="02331999999", request_id=contract.new_id())
         status,job = self.api("dial",request)
         self.assertEqual(status,200)
@@ -137,17 +137,18 @@ class AppDirectory(unittest.TestCase):
         self.assertEqual(self.fetch("laptop","dial",dict(request,extension="300",phone_revision=old))[0],409)
         self.assertEqual(len(self.actions),1)
         self.assertEqual(self.api("history")[1]["entries"],[])
-        self.config["clients"] = {"laptop":dict(label="GDT",extension="201",directory="gdt201")}
-        self.config["telephony"]["extensions"] = {"201":"Empfang"}
-        (self.root/"gdt"/"gdt201").mkdir(parents=True)
-        self.start()
-        self.configure("201")
-        self.assertEqual(self.api("patient",patient)[0],200)
-        self.assertTrue((self.root/"gdt"/"gdt201"/"AUFRUFi.gdt").is_file())
+        self.assertEqual(self.fetch("laptop","patient",dict(patient,extension="300",phone_revision=old))[0],409)
+        self.assertEqual(list((self.root/"gdt").iterdir()),[])
+        self.configure("201")  # An obsolete server setting must never redirect the selected 300.
+        status,result = self.api("patient",patient)
+        self.assertEqual((status,result["status"],result["gdt_extension"],result["request_id"]),
+                         (200,"sent","300",patient["request_id"]))
+        self.assertTrue((self.root/"gdt"/"300"/"AUFRUFi.gdt").is_file())
+        self.assertFalse((self.root/"gdt"/"201").exists())
         self.assertEqual(self.desk()["extension"],"300")
         status,cap=self.api("release-phone")
         self.assertEqual((status,cap["phone_bound"]),(200,False))
-        self.assertTrue(cap["gdt_available"])
+        self.assertFalse(cap["gdt_available"])
         self.assertEqual(self.api("desk")[0],409)
         self.assertEqual(self.desk("second")["extension"],"300")
 
@@ -235,21 +236,36 @@ class AppDirectory(unittest.TestCase):
         self.assertEqual(self.api("desk",seat="new")[0],409)
         self.assertEqual(self.actions,[])
 
-    def test_gdt_without_phone_and_ambiguous_route(self):
-        self.configure("201")
-        self.config["clients"] = {"laptop":dict(label="GDT",extension="201",directory="gdt201")}
-        self.config["telephony"]["extensions"] = {"201":"Empfang"}
-        (self.root/"gdt"/"gdt201").mkdir(parents=True)
-        self.start()
+    def test_gdt_follows_confirmed_phone_without_configured_clients(self):
+        root = self.root/"gdt"
+        self.assertEqual(self.config["clients"],{})
         cap = self.fetch("third","capabilities",{})[1]
         self.assertFalse(cap["phone_bound"])
-        self.assertTrue(cap["gdt_available"])
-        data = dict(number="0233198877",patient_number=123,request_id=contract.new_id(),phone_revision=cap["phone_revision"])
-        self.assertEqual(self.fetch("third","patient",data)[1]["gdt_extension"],"201")
-        self.config["clients"]["other"] = dict(label="GDT2",extension="201",directory="gdt2")
-        self.config["app_access"]["allowed_clients"].append("other")
-        self.start()
-        self.assertEqual(self.fetch("third","patient",dict(data,request_id=contract.new_id()))[1]["error"]["code"],"gdt_ambiguous")
+        self.assertFalse(cap["gdt_available"])
+        self.assertEqual(cap["gdt_mode"],"selected_extension")
+        patient = dict(number="0233198877",patient_number=123,request_id=contract.new_id())
+        no_phone = dict(patient,phone_revision=cap["phone_revision"],extension="201")
+        self.assertEqual(self.fetch("third","patient",no_phone)[1]["error"]["code"],"gdt_unassigned")
+        for extension,other in (("201","300"),("300","201")):
+            chosen = self.choose("third",extension)
+            self.assertTrue(chosen["gdt_available"])
+            data = dict(patient,request_id=contract.new_id(),extension=extension,phone_revision=chosen["phone_revision"])
+            self.assertEqual(self.fetch("third","patient",dict(data,extension=other))[0],409)
+            self.assertNotEqual(self.fetch("third","patient",dict(data,patient_number=999))[0],200)
+            self.assertFalse((root/extension).exists())
+            reply = self.fetch("third","patient",data)
+            self.assertEqual((reply[0],reply[1].get("gdt_extension")),(200,extension),reply)
+            target = root/extension/"AUFRUFi.gdt"
+            self.assertIn(b"3000123\r\n",target.read_bytes())
+            self.assertEqual(self.api("release-phone",seat="third")[1]["gdt_available"],False)
+            self.assertEqual(self.fetch("third","patient",data)[0],409)
+        self.assertEqual(self.actions,[])
+
+    def test_gdt_unavailable_does_not_change_phone(self):
+        (self.root/"gdt"/"300").symlink_to(self.root, target_is_directory=True)
+        status,data = self.api("patient",dict(number="0233198877",patient_number=123,request_id=contract.new_id()))
+        self.assertEqual((status,data["error"]["code"]),(503,"gdt_unavailable"))
+        self.assertFalse((self.root/"AUFRUFi.gdt").exists())
         self.assertEqual(self.desk()["extension"],"300")
 
     def test_reconnect_after_interruption(self):

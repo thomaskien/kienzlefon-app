@@ -83,6 +83,11 @@ class PairedRoutingTest(unittest.TestCase):
                     test.practice.append((action, dict(self.headers), data))
                     if action == "capabilities":
                         return self.reply(test.caps_status, test.caps)
+                    if action == "select-phone":
+                        return self.reply(200, dict(test.caps, extension=data["extension"], phone_bound=True,
+                                          desk_available=True, reason_code=None, selection="c"*64))
+                    if action == "patient" and hasattr(test,"gdt_result"):
+                        return self.reply(200, test.gdt_result)
                     if action == "desk":
                         return self.reply(200, dict(call_control_version=2, available=True, client_id=self.headers["X-Kienzlefon-Workplace"],
                                           extension=test.number, calls=[], extensions=[dict(id=test.number, own_phone=True)]))
@@ -180,6 +185,35 @@ class PairedRoutingTest(unittest.TestCase):
         self.assertEqual(self.api("capabilities", {})[0],503)
         self.assertEqual(self.api("dial",dict(client_id="empfang-1"))[0],409)
         self.assertTrue(all(action=="capabilities" for action,_,_ in self.practice))
+
+    def test_gdt_requires_selected_mode_and_matching_receipt(self):
+        self.caps = dict(call_control_version=2, phone_selection="directory", phone_bound=False,
+                         directory_available=True, desk_available=False, reason_code="phone_unselected",
+                         permissions=["read"], extension=None, gdt_available=True, gdt_reason_code=None)
+        rev = self.api("capabilities", {})[1]["phone_revision"]
+        selected = self.api("select-phone",dict(extension="0201",phone_revision=rev))[1]
+        self.assertFalse(selected["gdt_available"])  # Unrelated GDT target on older middleware.
+        self.assertEqual(selected["gdt_reason_code"],"gdt_update_required")
+        request = dict(extension="0201",phone_revision=selected["phone_revision"],number="03055501",
+                       patient_number=57,request_id="19eaf4fb-d03b-42da-bb52-d33575c82e6c")
+        self.assertEqual(self.api("patient",request)[0],409)
+        self.assertFalse(any(action=="patient" for action,_,_ in self.practice))
+        self.caps.update(gdt_mode="selected_extension",extension="0201",phone_bound=True,
+                         desk_available=True,reason_code=None)
+        self.assertTrue(self.api("capabilities",{})[1]["gdt_available"])
+        receipt = dict(status="sent",request_id=request["request_id"],gdt_extension="0201")
+        for wrong in [dict(status="demo"),dict(gdt_extension="201"),dict(request_id="other")]:
+            self.gdt_result = {**receipt,**wrong}
+            status,result = self.api("patient",request)
+            self.assertEqual((status,result["error"]["code"]),(503,"gdt_unconfirmed"))
+        self.gdt_result = receipt
+        self.assertEqual(self.api("patient",request)[0],200)
+        actions = [(h,d) for a,h,d in self.practice if a=="patient"]
+        self.assertEqual(len(actions),4)
+        for headers,data in actions:
+            self.assertNotIn("X-Kienzlefon-GDT-Extension",headers)
+            self.assertEqual(headers["X-Kienzlefon-Selection"],"c"*64)
+            self.assertEqual(data,{k:v for k,v in request.items() if k!="phone_revision"})
 
     def test_select_directory_number_without_fixed_workplace(self):
         self.station = ""

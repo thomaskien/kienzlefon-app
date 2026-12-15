@@ -6,6 +6,13 @@ Im Standardaufbau verwendet der [Modulinstaller](INSTALLER.md) den bisherigen
 Updater für die Praxis-App und übernimmt auch die Pflege eines Quellkanals.
 Das Modul erkennt die installierte Rolle selbst.
 
+Für den [Aktenaufruf](INSTALLER.md#aktenaufruf) im Verzeichnismodus zuerst
+**T2med-Middleware 1.8.3** oder neuer und danach **App 3.9.10** installieren.
+Die Seite neu laden und die unter **Telefon** angezeigte Nebenstelle prüfen.
+T2med muss den nummerierten Ordner dieser Nebenstelle überwachen. Die
+Middleware legt einen fehlenden Unterordner beim ersten gültigen Aktenaufruf
+an. Die bisherige separate GDT-Zuordnung des Webservers entfällt.
+
 Für die Rufgruppenschaltung zuerst Kienzlefon 3.2.3, dann die T2med-Middleware
 1.8.2 und zuletzt die App 3.9.9 aktualisieren. Die bestehende Kopplung bleibt
 erhalten. Bei gemeinsamer Installation prüft der App-Installer die
@@ -32,8 +39,8 @@ Middleware 1.8. Bestehende Kopplungen funktionieren bis zur Umstellung weiter.
 
 Unter **Telefon** eine Nebenstelle auswählen, speichern und die Seite neu laden.
 Die Kopfzeile soll nur die gewählte Nummer zeigen. Beim Wechsel von 201 auf 300
-muss der Aktenaufruf weiter am in T2med konfigurierten Rechner ankommen.
-Mit fehlender GDT-Zuordnung müssen Wahl und Vermittlung weiter funktionieren.
+muss ein neuer Aktenaufruf bei der 300 ankommen. Bei abgewähltem Telefon
+bleiben die Patientennamen sichtbar und der Aktenaufruf gesperrt.
 Nach Abwahl zeigt die Kopfzeile „—“. Für die neue Wahl alte Browserwerte
 nicht als Nachweis verwenden.
 
