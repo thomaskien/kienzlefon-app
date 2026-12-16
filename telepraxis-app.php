@@ -1,9 +1,11 @@
 <?php
 /*
  * telepraxis-app.php
- * Version: 3.9.10
+ * Version: 4.0.0
  *
  * Fortgeführter Changelog (niemals entfernen, nur ergänzen):
+ * - v4.0.0: Gemeinsame SMS-Vorlagen mit Bearbeitung und Zeichenzähler.
+ *   Die SMS-API für Kienzlesms nutzt den bestehenden Versandworker.
  * - v3.9.10: Der Aktenaufruf verwendet die bestätigte Nebenstelle als GDT-Ziel.
  *   Die Middleware legt den nummerierten Unterordner bei Bedarf beim Schreiben an.
  * - v3.9.9: Karten in „Abgeschlossen“ behalten die für ihren Inhalt nötige Höhe.
@@ -157,7 +159,7 @@ define('TELEPRAXIS_APP', true);
 require_once __DIR__ . '/telepraxis-sms.php';
 
 const TELEPRAXIS_APP_NAME = 'kienzlefon app';
-const TELEPRAXIS_APP_VERSION = '3.9.10';
+const TELEPRAXIS_APP_VERSION = '4.0.0';
 const TELEPRAXIS_INBOX_DIR = __DIR__ . DIRECTORY_SEPARATOR . 'inbox';
 const TELEPRAXIS_POLL_INTERVAL_MS = 5000;
 const TELEPRAXIS_DEFAULT_TIMEZONE = 'Europe/Berlin';
@@ -2493,6 +2495,25 @@ $isAdmin = tp_is_admin();
             word-break: break-word;
         }
         .comment-editor-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        .sms-templates { max-height: 11rem; overflow: auto; border: 1px solid var(--panel-border); border-radius: 9px; background: #fff; }
+        .sms-template { display: grid; grid-template-columns: minmax(0, 1fr) 36px 36px; }
+        .sms-template + .sms-template { border-top: 1px solid var(--panel-border); }
+        .sms-template button { border: 0; min-height: 36px; padding: 6px 9px; background: transparent; color: var(--text); cursor: pointer; font: inherit; }
+        .sms-template button:first-child { text-align: left; overflow-wrap: anywhere; }
+        .sms-template button:hover { background: #edf4ff; }
+        .sms-template button:focus-visible { outline: 2px solid #185eac; outline-offset: -2px; }
+        .sms-template button:last-child, .sms-count.over, #sms-template-error { color: #b42318; }
+        .sms-template button:last-child:hover { background: #fff3f3; }
+        .sms-template svg { display: block; width: 17px; height: 17px; }
+        .sms-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .sms-count { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+        #sms-template-dialog { width: min(420px, 94vw); border: 1px solid var(--panel-border); border-radius: 14px; padding: 0; color: var(--text); }
+        #sms-template-dialog::backdrop { background: #182b4359; }
+        #sms-template-dialog form { border: 0; padding: 20px; gap: 12px; }
+        #sms-template-dialog label { display: grid; gap: 5px; }
+        #sms-template-dialog input { padding: 8px; border: 1px solid var(--panel-border); border-radius: 8px; font: inherit; min-width: 0; }
+        #sms-template-dialog .comment-editor-actions { justify-content: flex-end; }
+        #sms-template-error:empty { display: none; }
         .transmitted-row {
             margin-top: auto;
             padding-top: 2px;
@@ -2555,6 +2576,19 @@ $isAdmin = tp_is_admin();
 <body>
 <div id="phone-tooltip" role="tooltip" hidden></div>
 <dialog id="phone-sheet" class="phone-sheet" aria-labelledby="phone-title"></dialog>
+<dialog id="sms-template-dialog" aria-labelledby="sms-template-title">
+    <form class="comment-editor" id="sms-template-form">
+        <strong id="sms-template-title">SMS-Vorlage speichern</strong>
+        <label>Bezeichnung<input name="titleText" required autocomplete="off" autofocus></label>
+        <label>SMS-Text<textarea rows="4" name="bodyText" required></textarea></label>
+        <div class="sms-footer"><span class="comment-meta">Für alle Benutzer</span><span class="sms-count"></span></div>
+        <div id="sms-template-error" role="alert"></div>
+        <div class="comment-editor-actions">
+            <button type="button" class="btn" id="sms-template-cancel">Abbrechen</button>
+            <button type="submit" class="btn btn-primary">Speichern</button>
+        </div>
+    </form>
+</dialog>
 <div class="topbar">
     <div class="topbar-row">
         <div class="topbar-title"><span class="topbar-title-app"><?= tp_h(TELEPRAXIS_APP_NAME) ?></span><span class="topbar-title-meta">v<?= tp_h(TELEPRAXIS_APP_VERSION) ?> von Dr. Thomas Kienzle</span></div>
@@ -2741,6 +2775,12 @@ $isAdmin = tp_is_admin();
     const smsDrafts = new Map();
     const smsSendingFiles = new Set();
     const smsRequestIds = new Map();
+    const templateDialog = document.getElementById('sms-template-dialog');
+    const templateForm = document.getElementById('sms-template-form');
+    const templateError = document.getElementById('sms-template-error');
+    let smsInfo = null;
+    let smsInfoSequence = 0;
+    let editedTemplate = null;
     const selected = {
         middle: new Set(),
         right: new Set(),
@@ -3412,18 +3452,158 @@ $isAdmin = tp_is_admin();
             ? createCommentItems(entry) : '';
     }
 
+    async function smsApi(body) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        let response, data;
+        try {
+            response = await fetch('telepraxis-sms-api.php', {
+                method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal:controller.signal,
+            });
+            data = await response.json();
+        } catch {
+            throw new Error('Keine Bestätigung erhalten. Bitte die Vorlagenliste prüfen.');
+        } finally {
+            clearTimeout(timer);
+        }
+        if (!response.ok || !data.ok || data.api_version !== 1) {
+            const messages = {
+                template_conflict: 'Vorlage wurde inzwischen geändert oder gelöscht. Bitte erneut auswählen.',
+                invalid_name: 'Bitte eine Bezeichnung mit bis zu 80 Zeichen eingeben.',
+                empty_text: 'SMS-Text fehlt.', text_too_long: 'SMS-Text ist zu lang.',
+            };
+            throw new Error(messages[data.error] || 'SMS-Vorlagen sind momentan nicht verfügbar.');
+        }
+        return data;
+    }
+
+    async function refreshSmsInfo() {
+        const seq = ++smsInfoSequence;
+        let info;
+        try {
+            info = await smsApi({op: 'info'});
+        } catch {
+            info = {templates_available: false, templates: []};
+        }
+        if (seq !== smsInfoSequence || JSON.stringify(info) === JSON.stringify(smsInfo)) return;
+        smsInfo = info;
+        if (openSmsFiles.size) render(lastEntries);
+        if (templateDialog.open) updateSmsCount(templateForm.elements.bodyText);
+    }
+
+    function smsCount(text) {
+        const max = smsInfo?.max_text_length;
+        const length = smsInfo?.length_unit === 'utf16' ? text.length : [...text].length;
+        return {label: max ? `${length} / ${max}` : '', over: !!max && length > max};
+    }
+
+    function updateSmsCount(input) {
+        const counter = input.closest('.comment-editor').querySelector('.sms-count');
+        const count = smsCount(input.value);
+        counter.textContent = count.label;
+        counter.classList.toggle('over', count.over);
+    }
+
+    function smsTemplateList(disabled) {
+        if (!smsInfo) return '<div class="comment-meta">Vorlagen werden geladen …</div>';
+        if (!smsInfo.templates_available) return '<div class="comment-meta">Vorlagen momentan nicht verfügbar.</div>';
+        if (!smsInfo.templates.length) return '';
+        const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${path}"/></svg>`;
+        return `<div class="sms-templates" role="group" aria-label="SMS-Vorlagen">${smsInfo.templates.map(item => {
+            const name = escapeHtml(item.name);
+            const id = escapeHtml(item.id);
+            return `<div class="sms-template" data-template-key="${id}">
+                <button type="button" data-template-use="${id}" title="${escapeHtml(item.text)}" ${disabled}>${name}</button>
+                <button type="button" data-template-edit="${id}" aria-label="${name} bearbeiten" title="Bearbeiten" ${disabled}>${icon('M4 20l5-1L21 7l-4-4L5 15z M14 6l4 4')}</button>
+                <button type="button" data-template-delete="${id}" aria-label="${name} löschen" title="Löschen" ${disabled}>${icon('M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7')}</button>
+            </div>`;
+        }).join('')}</div>`;
+    }
+
+    function openSmsTemplate(item, draft) {
+        editedTemplate = item;
+        document.getElementById('sms-template-title').textContent = item ? 'SMS-Vorlage bearbeiten' : 'Als Vorlage speichern';
+        templateError.textContent = '';
+        templateForm.elements.titleText.value = item?.name || '';
+        templateForm.elements.bodyText.value = item?.text ?? draft;
+        updateSmsCount(templateForm.elements.bodyText);
+        templateDialog.showModal();
+        templateForm.elements.titleText.focus();
+    }
+
+    document.getElementById('sms-template-cancel').onclick = () => templateDialog.close();
+    templateDialog.oncancel = event => {
+        if (templateForm.querySelector('[type=submit]').disabled) event.preventDefault();
+    };
+    templateForm.elements.bodyText.oninput = event => updateSmsCount(event.target);
+    templateForm.onsubmit = async event => {
+        event.preventDefault();
+        const submit = templateForm.querySelector('[type=submit]');
+        if (submit.disabled) return;
+        for (const element of templateForm.elements) element.disabled = true;
+        templateError.textContent = '';
+        const body = {op:'template_save', name:templateForm.elements.titleText.value.trim(), text:templateForm.elements.bodyText.value};
+        if (editedTemplate) Object.assign(body, {id:editedTemplate.id, revision:editedTemplate.revision});
+        try {
+            await smsApi(body);
+            templateDialog.close();
+            showMessage('Vorlage gespeichert.');
+        } catch (error) {
+            templateError.textContent = error.message;
+        } finally {
+            for (const element of templateForm.elements) element.disabled = false;
+            refreshSmsInfo();
+        }
+    };
+
+    async function handleSmsTemplate(button) {
+        const editor = button.closest('.sms-editor');
+        const input = editor.querySelector('[data-sms-input]');
+        if (input.disabled) return;
+        if (button.hasAttribute('data-template-new')) {
+            if (!input.value.trim()) return showMessage('Bitte zuerst einen SMS-Text eingeben.', true);
+            return openSmsTemplate(null, input.value);
+        }
+        const id = button.closest('[data-template-key]').dataset.templateKey;
+        const item = smsInfo?.templates.find(entry => entry.id === id);
+        if (!item) return;
+        if (button.hasAttribute('data-template-use')) {
+            input.value = item.text;
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+            input.focus();
+        } else if (button.hasAttribute('data-template-edit')) {
+            openSmsTemplate(item);
+        } else if (window.confirm(`Vorlage „${item.name}“ für alle Benutzer löschen?`)) {
+            try {
+                await smsApi({op:'template_delete', id, revision:item.revision});
+                showMessage('Vorlage gelöscht.');
+            } catch (error) {
+                showMessage(error.message, true);
+            }
+            refreshSmsInfo();
+        }
+    }
+
     function createSmsEditor(entry) {
         const file = String(entry.file || '');
         if (!openSmsFiles.has(file) || !entry.sms_phone_href) return '';
         const draft = smsDrafts.get(file) || '';
         const sending = smsSendingFiles.has(file);
+        const count = smsCount(draft);
+        const disabled = sending ? 'disabled' : '';
         return `
             <div class="comment-editor sms-editor">
                 <div class="comment-meta">SMS an Rückrufnummer ${escapeHtml(entry.sms_phone_display || entry.sms_phone_href || '—')}</div>
-                <textarea rows="3" data-sms-input="${escapeHtml(file)}" placeholder="SMS-Text eingeben" ${sending ? 'disabled' : ''}>${escapeHtml(draft)}</textarea>
+                <div>${smsTemplateList(disabled)}</div>
+                <textarea rows="3" data-sms-input="${escapeHtml(file)}" placeholder="SMS-Text eingeben" ${disabled}>${escapeHtml(draft)}</textarea>
+                <div class="sms-footer">
+                    <button class="btn" type="button" data-template-new ${sending || !smsInfo?.templates_available ? 'disabled' : ''}>Als Vorlage speichern</button>
+                    <span class="sms-count${count.over ? ' over' : ''}">${count.label}</span>
+                </div>
                 <div class="comment-editor-actions">
-                    <button class="btn btn-primary" type="button" data-send-sms="${escapeHtml(file)}" ${sending ? 'disabled' : ''}>${sending ? 'Sende SMS...' : 'SMS senden'}</button>
-                    <button class="btn" type="button" data-toggle-sms="${escapeHtml(file)}" ${sending ? 'disabled' : ''}>Schließen</button>
+                    <button class="btn btn-primary" type="button" data-send-sms="${escapeHtml(file)}" ${disabled}>${sending ? 'Sende SMS...' : 'SMS senden'}</button>
+                    <button class="btn" type="button" data-toggle-sms="${escapeHtml(file)}" ${disabled}>Schließen</button>
                 </div>
             </div>`;
     }
@@ -3650,7 +3830,7 @@ $isAdmin = tp_is_admin();
     function nodeKey(node) {
         if (!node.dataset) return '';
         const d = node.dataset;
-        return d.entryFile || d.summaryKey || d.phoneId || d.callId || d.recordingKey || '';
+        return d.entryFile || d.summaryKey || d.phoneId || d.callId || d.templateKey || d.recordingKey || '';
     }
 
     function syncChildren(parent, source) {
@@ -3927,6 +4107,10 @@ $isAdmin = tp_is_admin();
     async function sendSms(file) {
         if (smsSendingFiles.has(file)) return;
         const draft = String(smsDrafts.get(file) || '').trim();
+        if (smsCount(draft).over) {
+            showMessage('SMS-Text ist zu lang. Bitte vor dem Versand kürzen.', true);
+            return;
+        }
         if (!draft) {
             showMessage('SMS-Text fehlt.', true);
             return;
@@ -4029,6 +4213,7 @@ $isAdmin = tp_is_admin();
             if (!skipIfBusy || !initialized || previousAdmin !== isAdmin || JSON.stringify(entries) !== JSON.stringify(lastEntries)) {
                 render(entries);
             }
+            if (skipIfBusy && openSmsFiles.size) refreshSmsInfo();
             if (data.trash_warning && !skipIfBusy) showMessage(data.trash_warning, true);
             initialized = true;
         } catch (error) {
@@ -4286,6 +4471,12 @@ $isAdmin = tp_is_admin();
             if (file) saveComment(file);
             return;
         }
+        const templateButton = event.target.closest('[data-template-new],[data-template-use],[data-template-edit],[data-template-delete]');
+        if (templateButton) {
+            event.preventDefault();
+            handleSmsTemplate(templateButton);
+            return;
+        }
         const toggleSmsButton = event.target.closest('[data-toggle-sms]');
         if (toggleSmsButton) {
             event.preventDefault();
@@ -4295,6 +4486,7 @@ $isAdmin = tp_is_admin();
                 openSmsFiles.delete(file);
             } else {
                 openSmsFiles.add(file);
+                refreshSmsInfo();
             }
             render(lastEntries);
             return;
@@ -4368,6 +4560,7 @@ $isAdmin = tp_is_admin();
         if (smsInput) {
             const file = String(smsInput.getAttribute('data-sms-input') || '');
             smsDrafts.set(file, smsInput.value || '');
+            updateSmsCount(smsInput);
         }
     });
 

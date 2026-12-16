@@ -2,7 +2,19 @@
 
 Kompakte Web-App zur Bearbeitung eingehender JSON-Vorgänge aus der konfigurierten Inbox.
 
-[Installationspaket 3.9.10 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.10) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+[Installationspaket 4.0.0 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.0) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+
+**4.0.0** ergänzt gemeinsame SMS-Vorlagen. In einer Karte unter **In Bearbeitung**
+auf **SMS** klicken, eine Vorlage auswählen oder einen eigenen Text schreiben.
+**Als Vorlage speichern** macht den Text für alle verfügbar. Stift und Papierkorb
+ändern oder löschen eine Vorlage. Ein bereits übernommener Entwurf bleibt erhalten.
+Erst **SMS senden** löst den Versand aus.
+
+Über die [SMS-API 1 für Kienzlesms](docs/SMS-API-1.md) können Anwendungen im
+geschützten Praxisnetz dieselben Vorlagen, die vorhandene Queue und deren
+Worker nutzen. Die API hat keine eigene Anmeldung. App und API zusammen
+auf das Praxisnetz beschränken. Für den externen Versand müssen die
+[SMS-Queue und ihr Worker](docs/SMS-QUEUE.md) eingerichtet sein.
 
 **3.9.10** verwendet die gewählte Nebenstelle als GDT-Ziel. Beim Klick auf
 einen Patientennamen legt die T2med-Middleware ab 1.8.3 den Ordner bei Bedarf
@@ -494,7 +506,7 @@ Das Ziel ist, dass sensible JSON-Daten:
 Für den gemeinsamen Installer die Komponente im Projektordner `ionos` packen.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.10.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.0.tar.gz
 ```
 
 Die Aufrufe für Schlüsselvorbereitung vor dem Fon-Setup, Zielinstallation, Quellkanal und Update stehen in der [Anleitung für den gemeinsamen Installer](docs/INSTALLER.md).

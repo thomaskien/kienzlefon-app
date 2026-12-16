@@ -2,6 +2,7 @@
 <?php
 /*
  * Eigenstaendiger CLI-Worker fuer SMS-Queue und optionalen Journalempfang.
+ * App 4.0.0: Betriebsbereitschaft in der gemeinsamen Queue melden.
  * Changelog 2026-09-29: Empfang, lokale Ausgabe und gesicherte Journalbereinigung integriert.
  */
 
@@ -194,9 +195,16 @@ try {
     $queue = $settings['queue'] ?? [];
     $pollSeconds = is_array($queue) ? (float)($queue['poll_interval_seconds'] ?? 2) : 2.0;
     $pollSeconds = max(0.1, min(2.0, $pollSeconds));
+    $nextHeartbeat = 0;
+    $previousReady = null;
     while ($running) {
         $received = $receiveEnabled ? tp_sms_receive_process_cycle($settings) : null;
         $canSend = !$receiveEnabled || ($received !== null && $received['ok']);
+        if ($previousReady !== $canSend || time() >= $nextHeartbeat) {
+            tp_sms_queue_heartbeat($settings, $canSend);
+            $nextHeartbeat = time() + 5;
+            $previousReady = $canSend;
+        }
         $result = $canSend ? tp_sms_queue_process_one($settings) : null;
         $cleanup = $receiveEnabled ? null : tp_sms_queue_process_cleanup_one($settings);
         tp_sms_worker_print_receive($received);
@@ -208,6 +216,7 @@ try {
         }
         tp_sms_worker_print_cleanup($cleanup);
     }
+    tp_sms_queue_heartbeat($settings, false);
 } catch (Throwable $exception) {
     fwrite(STDERR, 'SMS-Worker-Fehler: '
         . ($receiveEnabled ? 'Empfangsverarbeitung fehlgeschlagen.' : $exception->getMessage()) . PHP_EOL);

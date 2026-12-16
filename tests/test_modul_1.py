@@ -40,7 +40,7 @@ class Commands(unittest.TestCase):
     def test_module_directory_and_bash_from_other_directory(self):
         self.assertEqual(set((self.package / "scripts/app-dateien.txt").read_text().splitlines()), PAYLOAD)
         meta = api.inspect_package(self.package)
-        self.assertEqual(meta["version"], "3.9.10")
+        self.assertEqual(meta["version"], "4.0.0")
         self.assertEqual(meta["schnittstelle"], 1)
         self.assertEqual(set(meta["funktionen"]), set(api.FEATURES))
         before = digest_tree(self.package)
@@ -418,7 +418,7 @@ class ModuleTests(unittest.TestCase):
     def test_refuse_downgrade_and_mismatched_configuration(self):
         app = self.legacy()
         self.call("--konfigurieren","--rollenplan","app-abholer","--praxis","praxis",code=3)
-        app.write_text(app.read_text().replace("3.9.1","3.10"))
+        app.write_text(app.read_text().replace("3.9.1", api.VERSION + ".1"))
         before = digest_tree(self.root)
         self.call("--update",code=3)
         self.assertEqual(before,digest_tree(self.root))

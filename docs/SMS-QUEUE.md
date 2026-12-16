@@ -2,6 +2,33 @@
 
 Maßgeblich ist das IONOS-Repository; siehe [Repository-Zuordnung](SMS-REPOSITORIES.md).
 
+## Gemeinsame SMS ab App 4.0.0
+
+Die [SMS-API 1 für Kienzlesms](SMS-API-1.md) nutzt diese bestehende Queue.
+Der laufende Worker meldet seine Bereitschaft etwa alle fünf Sekunden in
+`sms_queue_runtime` in derselben SQLite-Datei. Nach mehr als 90 Sekunden
+ohne Meldung, bei gesperrtem Empfangszyklus oder bei fehlenden Zugangsdaten
+für den aktiven Versandweg nimmt die API keine neuen Aufträge an. Die
+Bereitschaft ist eine lokale Prüfung. Erst `accepted` bestätigt die Annahme.
+Das einmalige Initialisieren der Queue und `--once` ersetzen keinen Dauerbetrieb.
+
+Die Route wird einmalig erzeugt. Die Auftragskennung wird für die Quelle
+`kienzlesms` getrennt von Karten und automatischen Antworten verarbeitet.
+Die Datenbank mit den Aufträgen erhalten. Nach Verlust, Rücksicherung auf
+einen älteren Stand oder Austausch der Datenbank offene Aufträge manuell
+klären. Die API erstellt keine Ersatzqueue und versendet niemals direkt.
+Vor jedem FRITZ!Box-Sendeversuch wartet der Worker mindestens 300 ms unter
+der gemeinsamen Workersperre. Währenddessen bleibt die Datenbank für neue
+Aufträge frei.
+
+Die Vorlagen liegen in `sms-templates.sqlite` neben der geschützten
+SMS-Konfiguration. Der Webserver braucht dort Schreibzugriff. Wenn die
+Konfigurationsdatei bei älteren Installationen direkt neben der Web-App
+liegt, wird das private Queue-Verzeichnis verwendet. Es entsteht keine
+weitere Versandqueue. Die Texte der automatischen Antworten bleiben getrennt.
+
+## Versandwege
+
 `telepraxis-sms.php` unterstützt `none` (aus), `fritz`, `seven` und als dritten
 aktiven Versandweg `queue`. Bestehende Konfigurationen behalten ihren Provider.
 Die Queue wird erst mit `default_provider: "queue"` aktiviert.
@@ -247,6 +274,7 @@ php -l telepraxis-sms-worker.php
 php -l telepraxis-app.php
 python3 tests/test_telepraxis_sms.py
 python3 tests/test_telepraxis_sms_queue.py
+python3 tests/test_telepraxis_sms_api.py
 python3 tests/test_telepraxis_sms_web_queue.py
 python3 tests/test_telepraxis_sms_auto_reply.py
 python3 tests/test_telepraxis_sms_cleanup.py

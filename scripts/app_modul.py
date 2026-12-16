@@ -1,7 +1,8 @@
-"""Kienzlefon-App 3.9.10 – gemeinsame Modulschnittstelle 1.
+"""Kienzlefon-App 4.0.0 – gemeinsame Modulschnittstelle 1.
 
 Der Bash-Einstieg übergibt den bereits geladenen Einzel-Updater als Bibliothek.
 Lesende Befehle legen weder ein Register noch eine Sperr- oder Statusdatei an.
+4.0.0 · Gemeinsame SMS-Vorlagen und SMS-API im Webroot.
 3.9.10 · Aktenaufruf über die gewählte Nebenstelle.
 3.9.9 · Lokale GDT-Freigabe der T2med-Middleware bei App-Aktionen prüfen.
 """
@@ -24,7 +25,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULE = "kienzlefon-app"
-VERSION = "3.9.10"
+VERSION = "4.0.0"
 ENTRY = "kienzlefon-app-installieren.sh"
 TARGET = "zielserver-vorbereiten-v1.8.sh"
 CHANNEL = "quellserver-benutzer-erzeugen-v1.8.sh"
@@ -37,7 +38,7 @@ EMPTY = {"modul": MODULE, "version": None, "funktionen": {}}
 NUMBER = r"[0-9]+(?:\.[0-9]+){0,3}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?(?:\+[a-zA-Z0-9.-]+)?"
 PRACTICE = re.compile("[a-z][a-z0-9-]{0,28}")
 FETCH = "telepraxis_fetch_and_decrypt_"
-HELP = """Kienzlefon-App 3.9.10 · Modulschnittstelle 1
+HELP = """Kienzlefon-App 4.0.0 · Modulschnittstelle 1
 Ohne Argumente öffnet sich die interaktive Einrichtung.
 --status | --pruefen | --update | --konfigurieren
 --installieren oder --konfigurieren mit --rollenplan app|app-abholer|kanal|formular --praxis NAME"""
@@ -156,10 +157,10 @@ def inspect_package(root, syntax=True):
                 "telepraxis-telephony.js", "telepraxis-receive.php", "kontakt.php", "telepraxis_fetch_and_decrypt.sh",
                 "telepraxis-audio-delivery.py", "sms-config.php", "telepraxis-rufnummern.service",
                 "telepraxis-rufnummern.timer", "config/telephony-config.example.php", "docs/INSTALLER.md",
-                "docs/APP-UPDATE.md", "config/telepraxis-sms-worker.service", "config/sms-queue-web.example.json",
+                "docs/APP-UPDATE.md", "docs/SMS-API-1.md", "config/telepraxis-sms-worker.service", "config/sms-queue-web.example.json",
                 "config/sms-queue-worker.example.json",
                 *("telepraxis-sms" + suffix + ".php" for suffix in
-                  ("", "-queue", "-worker", "-journal", "-receive-store", "-receive", "-inspect"))}
+                  ("", "-queue", "-api", "-worker", "-journal", "-receive-store", "-receive", "-inspect"))}
     require(len(files) == len(required) and set(files) == required, "Paketliste unvollständig oder verändert.")
     for name in files:
         path = root / name

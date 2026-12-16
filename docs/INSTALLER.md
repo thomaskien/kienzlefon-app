@@ -1,6 +1,6 @@
 # Komponente kienzlefon-app
 
-## App 3.9.10 und Modulschnittstelle 1
+## App 4.0.0 und Modulschnittstelle 1
 
 Das Modul kann allein oder über den Kienzle-Universalinstaller ab 1.13 laufen.
 Im vollständig entpackten Verzeichnis `kienzlefon-app` öffnet der erste Befehl
@@ -45,6 +45,21 @@ Plan darf Funktionen nur ergänzen. Im Einzelbetrieb verlangt der Wechsel zurüc
 zu `app` oder `kanal` eine ausdrückliche Bestätigung der angezeigten Folgen.
 Enter oder Nein bricht vor der Umstellung ab. Ein Update nimmt keinen Rollenplan
 an und behält die vorhandenen Funktionen bei.
+
+### SMS im Praxisnetz
+
+Der Installer legt `telepraxis-sms-api.php` neben der Praxis-App ab. Alle
+Benutzer mit Netzwerkzugriff auf diesen Endpunkt können Vorlagen lesen,
+bearbeiten und löschen und bei aktiver Queue SMS senden. Es gibt keine
+Anmeldung an der SMS-API. Darum für die gesamte Praxis-App einschließlich
+API denselben geschützten Webserverbereich verwenden. Keinen öffentlichen
+Proxy, Gastzugang oder Mitschnitt der Anfragedaten freischalten.
+
+Für den externen Versand in der vorhandenen SMS-Konfiguration **Queue**
+und als Zustellweg **FRITZ!Box** oder **seven.io** verwenden. Der laufende
+Worker und die Web-App müssen dieselbe lokale Queue verwenden. Das Update
+berücksichtigt den bereits vorhandenen Worker. Kontrollieren lässt sich die
+Bereitschaft ohne Testversand über `info` der [SMS-API 1](SMS-API-1.md).
 
 ### SSH-Zugang des Abholers
 
@@ -253,7 +268,7 @@ erteilen keine Gesprächsberechtigung.
 Im Projektordner `ionos` unter macOS oder Linux mit Bash und Python 3 ausführen. Das Ausgabeverzeichnis muss existieren.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-3.9.10.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.0.tar.gz
 ```
 
 Die Komponenten-ID und das oberste Archivverzeichnis heißen `kienzlefon-app`.
@@ -268,7 +283,7 @@ Nach der Vergabe der Inbox-Gruppe startet das Zielsetup die laufenden Apache-, n
 Auf jedem beteiligten Linux-Host dieselbe Paketversion außerhalb des Webroots entpacken. Die folgenden Befehle verwenden beispielhaft `/opt/installer` als vorhandenes Entpackverzeichnis. `kanal1` durch den lokalen Zielbenutzer ersetzen und für beide Aufrufe auf dem App-Zielsystem beibehalten.
 
 ```bash
-sudo tar -xzf /absoluter/pfad/kienzlefon-app-3.9.10.tar.gz -C /opt/installer
+sudo tar -xzf /absoluter/pfad/kienzlefon-app-4.0.0.tar.gz -C /opt/installer
 PAKET=/opt/installer/kienzlefon-app
 ZIELBENUTZER=kanal1
 ```

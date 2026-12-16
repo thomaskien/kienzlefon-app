@@ -6,6 +6,19 @@ Im Standardaufbau verwendet der [Modulinstaller](INSTALLER.md) den bisherigen
 Updater für die Praxis-App und übernimmt auch die Pflege eines Quellkanals.
 Das Modul erkennt die installierte Rolle selbst.
 
+Ab **4.0.0** die Web-App und den bereits installierten SMS-Worker zusammen
+aktualisieren. Die [SMS-API 1](SMS-API-1.md) ist wie die App auf das
+geschützte Praxisnetz zu begrenzen. Sie verwendet keine eigene Anmeldung.
+Bei einem alten, fehlenden oder gestoppten Worker bleibt der externe Versand
+gesperrt. Der Direktversand der App und die automatischen Antworten behalten
+ihre Konfiguration. Zum Prüfen ohne Versand `info` aufrufen.
+
+Die Datei `sms-templates.sqlite` wird beim ersten Speichern einer Vorlage
+im privaten Verzeichnis der SMS-Konfiguration angelegt. Bei manuellen
+Altinstallationen mit relativer Konfigurationsdatei dient das private
+Queue-Verzeichnis als Speicherort. Beide SQLite-Dateien einschließlich
+der persistenten Auftragskennungen gemeinsam mit den Praxisdaten sichern.
+
 Für den [Aktenaufruf](INSTALLER.md#aktenaufruf) im Verzeichnismodus zuerst
 **T2med-Middleware 1.8.3** oder neuer und danach **App 3.9.10** installieren.
 Die Seite neu laden und die unter **Telefon** angezeigte Nebenstelle prüfen.
@@ -114,8 +127,9 @@ den Austausch angehalten und danach wieder gestartet. Bei `--no-service`
 
 Im Webroot muessen `telepraxis-app.php`, `telepraxis-sms.php` und `sms-config.php`
 bereits vorhanden sein. Der Updater installiert auch `telepraxis-sms-queue.php`,
+`telepraxis-sms-api.php`,
 `telepraxis-telephony.php`, `telepraxis-telephony.js` und
-`telepraxis-telephony-schema.json`. Diese vier Dateien dürfen bei einem älteren
+`telepraxis-telephony-schema.json`. Diese fünf Dateien dürfen bei einem älteren
 Zielstand erstmals hinzukommen. Die bisherigen Einstellungen für Queue und
 Telefonie bestimmen weiterhin, ob die Funktionen aktiv sind.
 

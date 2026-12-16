@@ -9,6 +9,7 @@ scripts/telefonie-einrichten.py
 config/kienzlefon-app-asterisk.service
 docs/INSTALLER.md
 docs/APP-UPDATE.md
+docs/SMS-API-1.md
 zielserver-vorbereiten-v1.8.sh
 quellserver-vorbereiten-nginx-v1.2.sh
 quellserver-benutzer-erzeugen-v1.8.sh
@@ -23,6 +24,7 @@ telepraxis-app.php
 sms-config.php
 telepraxis-sms.php
 telepraxis-sms-queue.php
+telepraxis-sms-api.php
 telepraxis-sms-worker.php
 telepraxis-sms-journal.php
 telepraxis-sms-receive-store.php

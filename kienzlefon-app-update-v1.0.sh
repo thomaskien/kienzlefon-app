@@ -3,6 +3,7 @@
 #
 # Version 1.0 (2026-09-29)
 # Changelog:
+# - App 4.0.0: SMS-API mit den Webdateien nachrüsten und sichern.
 # - App 3.9.2: Transaktion der Modulschnittstelle 1 nutzen und pausierte Timer erhalten.
 # - 24.11.2026: Fehlende Rufnummern-Units bei App-Updates nachrüsten und den Timer aktivieren.
 # - 19.11.2026: Beim Aufruf aus dem Modul die mitgelieferte Paketquelle verwenden.
@@ -73,6 +74,7 @@ WEB_FILES = (
     "telepraxis-sms.php",
     "sms-config.php",
     "telepraxis-sms-queue.php",
+    "telepraxis-sms-api.php",
     "telepraxis-telephony.php",
     "telepraxis-telephony.js",
     "telepraxis-telephony-schema.json",

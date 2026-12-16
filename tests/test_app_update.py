@@ -140,7 +140,7 @@ class AppUpdateTests(unittest.TestCase):
         write(self.source / "telepraxis-sms-worker.php", NEW_WORKER, 0o750)
         for name in RECEIVE_MODULES:
             shutil.copyfile(REPOSITORY / name, self.source / name)
-        for name in ("telepraxis-telephony.php", "telepraxis-telephony.js", "telepraxis-telephony-schema.json"):
+        for name in ("telepraxis-sms-api.php", "telepraxis-telephony.php", "telepraxis-telephony.js", "telepraxis-telephony-schema.json"):
             shutil.copyfile(REPOSITORY / name, self.source / name)
 
     def tearDown(self) -> None:
@@ -266,6 +266,7 @@ class AppUpdateTests(unittest.TestCase):
         self.assertEqual(app_entry["sha256"], hashlib.sha256(OLD_APP.encode()).hexdigest())
         self.assertEqual((backup / app_entry["backup"]).read_text(encoding="utf-8"), OLD_APP)
         self.assertFalse(manifest["files"]["web/telepraxis-sms-queue.php"]["existed"])
+        self.assertFalse(manifest["files"]["web/telepraxis-sms-api.php"]["existed"])
 
     def test_symlink_source_and_target_are_rejected(self) -> None:
         real_source = self.source / "real-queue.php"
@@ -504,7 +505,9 @@ esac
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         content = (self.webroot / "telepraxis-app.php").read_text()
         self.assertIn("const TELEPRAXIS_APP_NAME = 'kienzlefon app';", content)
-        self.assertIn("const TELEPRAXIS_APP_VERSION = '3.9.10';", content)
+        self.assertIn("const TELEPRAXIS_APP_VERSION = '4.0.0';", content)
+        self.assertEqual((self.webroot / "telepraxis-sms-api.php").read_bytes(),
+                         (REPOSITORY / "telepraxis-sms-api.php").read_bytes())
         self.assertIn("const TELEPRAXIS_POLL_INTERVAL_MS = 4000 + 250;", content)
         self.assertIn("const TELEPRAXIS_T2MED_ENABLED = true;", content)
         self.assertIn("const TELEPRAXIS_T2MED_BASE_URL = 'http://middleware.example:8765';", content)

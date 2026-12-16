@@ -4,6 +4,7 @@
  * Version: 0.3.1 (2026-06-25)
  *
  * Changelog:
+ * - App 4.0.0: seven.io-Testversand mit derselben Prüfung wie im Worker.
  * - 2026-09-29: Persistente SMS-Queue und vorbereitete Auto-Reply-Texte in die Konfiguration integriert; Version unveraendert.
  * - 2026-09-29: Produktname in der Oberflaeche und Standard-Testnachricht auf "kienzlefon app" umgestellt; Version unveraendert.
  * - v0.3.1: Adminpasswortvergleich toleriert versehentliche Leerzeichen/Zeilenumbrueche aus Installer-Patches.
@@ -1135,17 +1136,16 @@ function tp_sms_send_seven(array $settings, string $recipient, string $message):
     }
 
     $successCode = (string)($data['success'] ?? '');
-    $ok = $successCode === '100';
-    if (!$ok && $safeMessages !== []) {
-        $ok = true;
-        foreach ($safeMessages as $item) {
-            if (($item['success'] ?? false) !== true) {
-                $ok = false;
-                break;
-            }
+    // Eine Einzelbestätigung darf einem ausdrücklich negativen Gesamtstatus
+    // nicht widersprechen. Eine Testantwort ist keine Versandbestätigung.
+    $ok = $successCode === '100' || ($successCode === '' && $safeMessages !== []);
+    foreach ($safeMessages as $item) {
+        if ($item['success'] !== true) {
+            $ok = false;
+            break;
         }
     }
-    if (!$ok) {
+    if (!$ok || tp_sms_boolish($data['debug'] ?? false)) {
         throw new RuntimeException('seven.io hat den Versand nicht bestaetigt.');
     }
 

@@ -1,5 +1,33 @@
 # Changelog der kienzlefon app
 
+## [4.0.0](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.0) · 16. Dezember 2026
+
+### Gemeinsame SMS-Vorlagen und SMS-API
+
+- In Karten unter **In Bearbeitung** können alle Benutzer SMS-Vorlagen
+  auswählen, speichern, bearbeiten und nach einer Rückfrage löschen.
+  Der Zähler berücksichtigt die Zeichengrenze des Versandwegs.
+- Die [SMS-API 1](docs/SMS-API-1.md) stellt dieselben Vorlagen und die
+  vorhandene Versandqueue im geschützten Praxisnetz ohne zusätzliche
+  Anmeldung bereit. Die Basis-URL der App genügt für Kienzlesms.
+- Externe Aufträge erhalten eine eindeutige Kennung. Gleiche Anfragen
+  erzeugen keinen zweiten Auftrag. Erst die bestätigte Annahme durch den
+  Versanddienst liefert den Zeitpunkt für den Akteneintrag.
+- Der Worker meldet seine Bereitschaft und hält bei der FRITZ!Box mindestens
+  300 ms Abstand zwischen Sendeversuchen. Widersprüchliche Antworten oder
+  Testantworten von seven.io gelten als unbestätigt.
+- Neuinstallation und Update berücksichtigen die SMS-API. Modulschnittstelle 1
+  und die vorhandene SMS-Konfiguration bleiben erhalten.
+
+**Hinweis zum Update**
+
+Die App und den vorhandenen SMS-Worker gemeinsam aktualisieren. Die API hat
+keine eigene Anmeldung. Den Zugriff auf App und API auf das geschützte
+Praxisnetz begrenzen. Mit `info` lässt sich die Versandbereitschaft ohne
+Test-SMS prüfen.
+
+[Installationspaket](https://github.com/thomaskien/kienzlefon-app/releases/download/v4.0.0/kienzlefon-app-4.0.0.tar.gz) · [SHA-256-Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/download/v4.0.0/kienzlefon-app-4.0.0.tar.gz.sha256) · [Update-Anleitung](docs/APP-UPDATE.md) · [Änderungen seit 3.9.10](https://github.com/thomaskien/kienzlefon-app/compare/v3.9.10...v4.0.0)
+
 ## [3.9.10](https://github.com/thomaskien/kienzlefon-app/releases/tag/v3.9.10) · 16. Dezember 2026
 
 ### Aktenaufruf über die gewählte Nebenstelle

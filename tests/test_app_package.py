@@ -18,7 +18,7 @@ TARGET = "zielserver-vorbereiten-v1.8.sh"
 CHANNEL = "quellserver-benutzer-erzeugen-v1.8.sh"
 UPDATER = "kienzlefon-app-update-v1.0.sh"
 WEB = {
-    "telepraxis-app.php", "sms-config.php", "telepraxis-sms.php", "telepraxis-sms-queue.php",
+    "telepraxis-app.php", "sms-config.php", "telepraxis-sms.php", "telepraxis-sms-queue.php", "telepraxis-sms-api.php",
     "telepraxis-telephony.php", "telepraxis-telephony.js", "telepraxis-telephony-schema.json",
 }
 PAYLOAD = WEB | {
@@ -30,7 +30,7 @@ PAYLOAD = WEB | {
     "config/sms-queue-web.example.json", "config/sms-queue-worker.example.json",
     "config/telephony-config.example.php", "config/telepraxis-sms-worker.service",
     "scripts/pack.sh", "scripts/telefonie-einrichten.py", "scripts/asterisk-nebenstellen.py", "scripts/gdt_freigabe.py",
-    "config/kienzlefon-app-asterisk.service", "docs/INSTALLER.md", "docs/APP-UPDATE.md",
+    "config/kienzlefon-app-asterisk.service", "docs/INSTALLER.md", "docs/APP-UPDATE.md", "docs/SMS-API-1.md",
 }
 
 # Run the normal installer main with OS accounts, packages and services simulated.
@@ -219,7 +219,7 @@ class AppPackageTests(unittest.TestCase):
         web = self.host / "web"
         self.assertEqual({p.name for p in web.iterdir()}, WEB)
         self.assertIn(str(base / "inbox"), (web / "telepraxis-app.php").read_text())
-        for name in ("telepraxis-telephony.js", "telepraxis-telephony.php", "telepraxis-telephony-schema.json"):
+        for name in ("telepraxis-sms-api.php", "telepraxis-telephony.js", "telepraxis-telephony.php", "telepraxis-telephony-schema.json"):
             self.assertEqual((web / name).read_bytes(), (self.source / name).read_bytes())
         fetch = (self.host / "bin/telepraxis_fetch_and_decrypt_kanal1.sh").read_text()
         helper = self.host / "bin/telepraxis-audio-delivery.py"

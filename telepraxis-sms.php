@@ -1,9 +1,10 @@
 <?php
 /*
  * telepraxis-sms.php
- * Version: 0.3.3 (2026-09-29)
+ * Version: 0.3.4 (App 4.0.0)
  *
  * Changelog:
+ * - Für seven.io widersprüchliche Bestätigungen und Testantworten erkennen.
  * - FRITZ!Box-Journal-ID vor Versand sichern und getrennte Loeschsession ermoeglichen.
  * - Automatische Antwort als ersetzbare Nachrichtenliste mit zwei Standard-SMS vorbereitet.
  * - FRITZ!Box-Texte vor Versand und Queue-Aufnahme auf 70 UTF-16-Zeichen begrenzt.
@@ -785,17 +786,16 @@ function tp_sms_send_seven(array $settings, string $recipient, string $message):
     }
 
     $successCode = (string)($data['success'] ?? '');
-    $ok = $successCode === '100';
-    if (!$ok && $safeMessages !== []) {
-        $ok = true;
-        foreach ($safeMessages as $item) {
-            if (($item['success'] ?? false) !== true) {
-                $ok = false;
-                break;
-            }
+    // Eine Einzelbestätigung darf einem ausdrücklich negativen Gesamtstatus
+    // nicht widersprechen. Eine Testantwort ist keine Versandbestätigung.
+    $ok = $successCode === '100' || ($successCode === '' && $safeMessages !== []);
+    foreach ($safeMessages as $item) {
+        if ($item['success'] !== true) {
+            $ok = false;
+            break;
         }
     }
-    if (!$ok) {
+    if (!$ok || tp_sms_boolish($data['debug'] ?? false)) {
         throw new RuntimeException('seven.io hat den Versand nicht bestaetigt.');
     }
 

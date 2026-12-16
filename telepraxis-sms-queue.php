@@ -1,6 +1,7 @@
 <?php
 /*
  * Persistente SMS-Ausgangsqueue fuer Telepraxis.
+ * App 4.0.0: Stabile Route, Worker-Bereitschaft und gemeinsamer FRITZ!-Abstand.
  *
  * Diese Datei ist nur als Include gedacht und hat keine Webapp-Abhaengigkeit.
  */
@@ -95,14 +96,14 @@ function tp_sms_queue_busy_timeout(array $settings): int
     return max(0, min(60000, $timeout));
 }
 
-function tp_sms_queue_open(array $settings, bool $initialize, bool $readOnly = false): ?PDO
+function tp_sms_queue_open(array $settings, bool $initialize, bool $readOnly = false, bool $existingOnly = false): ?PDO
 {
     if (!extension_loaded('pdo_sqlite')) {
         throw new RuntimeException('PHP-pdo_sqlite ist fuer die SMS-Queue erforderlich.');
     }
 
     $location = tp_sms_queue_database_location($settings);
-    if ($readOnly && !$location['exists']) {
+    if (($readOnly || $existingOnly) && !$location['exists']) {
         return null;
     }
 
@@ -114,11 +115,11 @@ function tp_sms_queue_open(array $settings, bool $initialize, bool $readOnly = f
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_TIMEOUT => max(1, (int)ceil(tp_sms_queue_busy_timeout($settings) / 1000)),
         ];
-        if ($readOnly) {
+        if ($readOnly || $existingOnly) {
             if (PHP_VERSION_ID >= 80500 && class_exists('Pdo\\Sqlite')) {
-                $options[Pdo\Sqlite::ATTR_OPEN_FLAGS] = Pdo\Sqlite::OPEN_READONLY;
+                $options[Pdo\Sqlite::ATTR_OPEN_FLAGS] = $readOnly ? Pdo\Sqlite::OPEN_READONLY : Pdo\Sqlite::OPEN_READWRITE;
             } else {
-                $options[PDO::SQLITE_ATTR_OPEN_FLAGS] = PDO::SQLITE_OPEN_READONLY;
+                $options[PDO::SQLITE_ATTR_OPEN_FLAGS] = $readOnly ? PDO::SQLITE_OPEN_READONLY : PDO::SQLITE_OPEN_READWRITE;
             }
         }
         $pdo = new PDO('sqlite:' . $location['path'], null, null, $options);
@@ -183,6 +184,13 @@ function tp_sms_queue_initialize_schema(PDO $pdo): void
         );
         $pdo->exec('CREATE INDEX IF NOT EXISTS sms_queue_source_idx ON sms_queue(source_file, enqueue_order)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS sms_queue_status_idx ON sms_queue(status, enqueue_order)');
+        // Additiv zum bestehenden Schema. Alte Web- und Empfangsmodule lesen weiter dieselben Aufträge.
+        $pdo->exec('CREATE TABLE IF NOT EXISTS sms_queue_runtime (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            route TEXT NOT NULL, heartbeat INTEGER DEFAULT 0, can_send INTEGER DEFAULT 0,
+            fritz_ready INTEGER DEFAULT 0, seven_ready INTEGER DEFAULT 0, max_length INTEGER DEFAULT 0
+        )');
+        $pdo->exec('INSERT OR IGNORE INTO sms_queue_runtime(singleton,route) VALUES(1,lower(hex(randomblob(16))))');
         $pdo->exec(
             'CREATE TABLE IF NOT EXISTS sms_queue_batches (
                 request_id TEXT PRIMARY KEY,
@@ -309,17 +317,23 @@ function tp_sms_queue_enqueue(
     }
 }
 
+function tp_sms_queue_find_request(PDO $pdo, string $requestId): ?array
+{
+    $select = $pdo->prepare(
+        'SELECT id, recipient, message, source_file, workplace, delivery_provider, status, updated_at
+         FROM sms_queue WHERE request_id = :request_id'
+    );
+    $select->execute([':request_id' => $requestId]);
+    return $select->fetch() ?: null;
+}
+
 /** Interner Baustein: der Aufrufer hält die Schreibtransaktion. */
 function tp_sms_queue_store_job(PDO $pdo, string $provider, string $recipient, string $message, array $context): array
 {
-    $select = $pdo->prepare(
-        'SELECT id, recipient, message, source_file, workplace, status
-         FROM sms_queue WHERE request_id = :request_id'
-    );
-    $select->execute([':request_id' => $context['request_id']]);
-    $existing = $select->fetch();
+    $existing = tp_sms_queue_find_request($pdo, $context['request_id']);
     if (is_array($existing)) {
         if ($existing['recipient'] !== $recipient || $existing['message'] !== $message
+            || ($context['source_file'] === 'kienzlesms' && $existing['delivery_provider'] !== $provider)
             || $existing['source_file'] !== $context['source_file'] || $existing['workplace'] !== $context['workplace']) {
             throw new RuntimeException('Die request_id gehoert bereits zu einem anderen SMS-Auftrag.');
         }
@@ -487,6 +501,11 @@ function tp_sms_queue_validate_job(array $settings, array $job): ?string
         return 'invalid_payload';
     }
 
+    return tp_sms_queue_provider_error($settings, $provider);
+}
+
+function tp_sms_queue_provider_error(array $settings, string $provider): ?string
+{
     if ($provider === 'seven') {
         $config = $settings['seven'] ?? null;
         $apiKey = is_array($config) ? ($config['api_key'] ?? '') : '';
@@ -508,6 +527,20 @@ function tp_sms_queue_validate_job(array $settings, array $job): ?string
         }
     }
     return null;
+}
+
+/** Nur der laufende Dienst kennt seine tatsächlich geladenen Einstellungen. */
+function tp_sms_queue_heartbeat(array $settings, bool $canSend): void
+{
+    $db = tp_sms_queue_open($settings, true);
+    $write = $db->prepare('UPDATE sms_queue_runtime
+        SET heartbeat=?, can_send=?, fritz_ready=?, seven_ready=?, max_length=? WHERE singleton=1');
+    $write->execute([
+        time(), (int)$canSend,
+        (int)(tp_sms_queue_provider_error($settings, 'fritz') === null),
+        (int)(tp_sms_queue_provider_error($settings, 'seven') === null),
+        (int)($settings['sms']['max_text_length'] ?? 612),
+    ]);
 }
 
 /** @return array{resource:string,handle:resource}|null */
@@ -661,6 +694,12 @@ function tp_sms_queue_process_one(array $settings, ?callable $sender = null): ?a
         $provider = (string)$job['delivery_provider'];
         $sendSettings = $settings;
         if ($provider === 'fritz') {
+            // Auch nach Prozesswechsel: unter der gemeinsamen Sperre, außerhalb der
+            // DB-Transaktion, mindestens 300 ms Abstand zum vorherigen Sendeversuch.
+            $earliest = hrtime(true) + 300000000;
+            while (($remaining = $earliest - hrtime(true)) > 0) {
+                usleep((int)ceil($remaining / 1000));
+            }
             if (!isset($sendSettings['fritzbox']) || !is_array($sendSettings['fritzbox'])) {
                 $sendSettings['fritzbox'] = [];
             }

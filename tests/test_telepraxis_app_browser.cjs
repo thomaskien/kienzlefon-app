@@ -9,6 +9,49 @@ const net = require('node:net');
 const http = require('node:http');
 const { randomBytes } = require('node:crypto');
 
+async function checkSmsTemplates(page) {
+    const article = page.locator('#left-column article[data-entry-file="example.json"]');
+    const editor = article.locator('.sms-editor');
+    const draft = editor.locator('textarea');
+    const modal = page.locator('#sms-template-dialog');
+    const save = modal.locator('button[type=submit]');
+    await article.locator('[data-toggle-sms]').click();
+    await draft.fill('Bitte anrufen. 😀');
+    await editor.locator('[data-template-new]').click();
+    await modal.locator('input').fill('Rückruf <Test>');
+    await save.click();
+    await editor.locator('[data-template-use]').waitFor();
+    assert.equal(await editor.locator('[data-template-use]').textContent(), 'Rückruf <Test>');
+    assert.equal(await editor.locator('.sms-count').textContent(), '17 / 70');
+    await draft.fill('Freier Entwurf');
+    await editor.locator('[data-template-edit]').click();
+    await modal.locator('textarea').fill('Neuer Text');
+    await save.click();
+    await editor.locator('[data-template-use][title="Neuer Text"]').waitFor();
+    assert.equal(await draft.inputValue(), 'Freier Entwurf');
+    await editor.locator('[data-template-use]').click();
+    assert.equal(await draft.inputValue(), 'Neuer Text');
+    await draft.fill('Individuell geändert');
+    await draft.evaluate(el => el.setSelectionRange(2, 6));
+    const url = new URL('telepraxis-sms-api.php', page.url()).href;
+    const res = await page.request.post(url, {data: {op:'template_save', name:'Extern', text:'Zweite Vorlage'}});
+    assert.equal(res.status(), 200);
+    await editor.locator('[data-template-use]').nth(1).waitFor();
+    assert.deepEqual(await draft.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]), [true,2,6]);
+    await page.setViewportSize({width:390, height:850});
+    assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.setViewportSize({width:1600, height:1000});
+    page.once('dialog', confirm => confirm.dismiss());
+    await editor.locator('[data-template-delete]').first().click();
+    assert.equal(await editor.locator('[data-template-use]').count(), 2);
+    page.once('dialog', confirm => confirm.accept());
+    await editor.locator('[data-template-delete]').first().click();
+    await editor.locator('[data-template-use][title="Neuer Text"]').waitFor({state:'detached'});
+    assert.equal(await draft.inputValue(), 'Individuell geändert');
+    assert.equal(await editor.locator('[data-template-use]').textContent(), 'Extern');
+    await editor.locator('[data-toggle-sms]').click();
+}
+
 async function checkCompletedCards(context, base, initialList, callId) {
     // A long completed list must scroll without squeezing recordings or actions into the next card.
     const completedPage = await context.newPage();
@@ -95,7 +138,7 @@ async function checkCallNotices(browser, site, base) {
     try {
         fs.mkdirSync(path.join(site, 'inbox'));
         fs.mkdirSync(path.join(site, 'sessions'));
-        for (const name of ['telepraxis-app.php', 'telepraxis-sms.php', 'telepraxis-sms-queue.php', 'telepraxis-telephony.js', 'telepraxis-telephony.php', 'telepraxis-telephony-schema.json']) {
+        for (const name of ['telepraxis-app.php', 'telepraxis-sms.php', 'telepraxis-sms-api.php', 'telepraxis-sms-queue.php', 'telepraxis-telephony.js', 'telepraxis-telephony.php', 'telepraxis-telephony-schema.json']) {
             fs.copyFileSync(path.join(root, name), path.join(site, name));
         }
         let source = fs.readFileSync(path.join(site, 'telepraxis-app.php'), 'utf8');
@@ -104,7 +147,10 @@ async function checkCallNotices(browser, site, base) {
             .replace("const TELEPRAXIS_T2MED_BASE_URL = '';", "const TELEPRAXIS_T2MED_BASE_URL = 'http://middleware.example:8765';")
             .replace("const TELEPRAXIS_RECORDINGS_BASE_URL = '';", "const TELEPRAXIS_RECORDINGS_BASE_URL = 'recordings';");
         fs.writeFileSync(path.join(site, 'telepraxis-app.php'), source);
-        fs.writeFileSync(path.join(site, 'sms-credentials.json'), JSON.stringify({default_provider: 'none'}));
+        const smsFile = path.join(site, 'telepraxis-sms.php');
+        const smsSettings = path.join(config, 'sms-config.json');
+        fs.writeFileSync(smsFile, fs.readFileSync(smsFile,'utf8').replace("'sms-credentials.json'", JSON.stringify(smsSettings)));
+        fs.writeFileSync(smsSettings, JSON.stringify({default_provider:'queue', queue:{delivery_provider:'fritz', database_path:path.join(config,'outbox.sqlite')}}));
         const entry = {
             received_at: '2026-10-12T09:00:00+02:00',
             payload: {typ: 'rueckruf_details', vorname: 'Erika', nachname: 'Beispiel', telefon: '+493055501111', id: '+493055501112', grund: 'Bitte um Rückruf.', zusammenfassung: 'Synthetischer Testvorgang.'},
@@ -398,6 +444,7 @@ async function checkCallNotices(browser, site, base) {
         assert.equal(await page.locator('#place-setup-row').isVisible(), false);
         assert.equal(await page.locator('#left-column article').count(), 1);
         assert.equal(await page.locator('#middle-body article').count(), 1);
+        await checkSmsTemplates(page);
         for (const width of [390, 1600]) {
             await page.setViewportSize({width, height:1000});
             for (const column of ['#middle-body', '#left-column']) {

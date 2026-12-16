@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# App 4.0.0 – SMS-API zusammen mit der Web-App einrichten.
 # App 3.9.7 – öffentliche Schlüssel anzeigen und den SSH-Zugang vor dem Dienststart prüfen.
 # App 3.9.2: Abholer im Modulbetrieb ohne Neuinstallation der App ergänzen.
 # v1.8 (19.11.2026): Paketfähigen Abholer und Python-cryptography je Zielsystem installieren.
@@ -67,7 +68,7 @@
 set -euo pipefail
 
 UPSTREAM="https://raw.githubusercontent.com/thomaskien/IONOS_AI_Receptionist_Interface_Arztpraxis/refs/heads/main"
-WEB_FILES=(telepraxis-app.php telepraxis-sms.php sms-config.php telepraxis-sms-queue.php
+WEB_FILES=(telepraxis-app.php telepraxis-sms.php sms-config.php telepraxis-sms-queue.php telepraxis-sms-api.php
            telepraxis-telephony.php telepraxis-telephony.js telepraxis-telephony-schema.json)
 FETCH_FILE="telepraxis_fetch_and_decrypt.sh"
 AUDIO_HELPER="telepraxis-audio-delivery.py"
