@@ -1,5 +1,38 @@
 # Changelog der kienzlefon app
 
+## [4.0.1](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.1) · 16. Dezember 2026
+
+### SMS-Dienst nach dem Update aktivieren
+
+**Ein Update allein startet keinen fehlenden oder gestoppten SMS-Dienst.**
+
+1. Im Universalinstaller **2 – Einzelne Komponenten aktualisieren** wählen
+   und die Kienzlefon-App auf **4.0.1** aktualisieren.
+2. In der SMS-Konfiguration der App den Zustellweg **FRITZ!Box** oder
+   **seven.io** prüfen. Bereits gespeicherte Zugangsdaten bleiben erhalten.
+3. **4 – Bestehende Komponente konfigurieren → Kienzlefon-App →
+   6 – SMS-Dienst einrichten und konfigurieren → 1 – Einrichten und aktivieren**
+   wählen.
+
+**Wartende SMS werden nach Bestätigung mit `j` verschickt.** Vorher prüfen,
+ob sie inzwischen direkt gesendet wurden. `Enter` oder `n` bricht den Start ab.
+Mit **6 → 4** lässt sich der Dienst ohne Start einrichten. **6 → 3** zeigt
+den Status ohne Testversand.
+
+### Änderungen
+
+- Unter **Komponente konfigurieren → Kienzlefon-App → 6** lässt sich der
+  SMS-Dienst einrichten, starten, prüfen und deaktivieren.
+- Der Installer verwendet die bestehende SMS-Konfiguration, richtet das
+  Dienstkonto ein und initialisiert die gemeinsame Queue. Vorhandene
+  Aufträge und ihre Kennungen bleiben erhalten.
+- Vor dem Start zeigt der Installer die Anzahl wartender SMS an und holt
+  bei offenen Aufträgen eine Bestätigung ein. Die Einrichtung ohne Start
+  ist separat möglich. Erst nach einer aktuellen Bereitschaftsmeldung
+  aktiviert der Installer den Autostart und stellt auf Queue-Versand um.
+
+[Installationspaket](https://github.com/thomaskien/kienzlefon-app/releases/download/v4.0.1/kienzlefon-app-4.0.1.tar.gz) · [SHA-256-Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/download/v4.0.1/kienzlefon-app-4.0.1.tar.gz.sha256) · [Einrichtung des SMS-Dienstes](docs/INSTALLER.md#sms-dienst-einrichten) · [Änderungen seit 4.0.0](https://github.com/thomaskien/kienzlefon-app/compare/v4.0.0...v4.0.1)
+
 ## [4.0.0](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.0) · 16. Dezember 2026
 
 ### Gemeinsame SMS-Vorlagen und SMS-API

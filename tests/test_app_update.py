@@ -505,7 +505,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         content = (self.webroot / "telepraxis-app.php").read_text()
         self.assertIn("const TELEPRAXIS_APP_NAME = 'kienzlefon app';", content)
-        self.assertIn("const TELEPRAXIS_APP_VERSION = '4.0.0';", content)
+        self.assertIn("const TELEPRAXIS_APP_VERSION = '4.0.1';", content)
         self.assertEqual((self.webroot / "telepraxis-sms-api.php").read_bytes(),
                          (REPOSITORY / "telepraxis-sms-api.php").read_bytes())
         self.assertIn("const TELEPRAXIS_POLL_INTERVAL_MS = 4000 + 250;", content)

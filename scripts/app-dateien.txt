@@ -2,6 +2,7 @@ modul.json
 kienzlefon-app-installieren.sh
 scripts/app_modul.py
 scripts/gdt_freigabe.py
+scripts/sms_dienst.py
 scripts/app-dateien.txt
 scripts/pack.sh
 scripts/asterisk-nebenstellen.py

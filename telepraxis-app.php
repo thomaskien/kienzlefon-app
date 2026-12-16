@@ -1,9 +1,10 @@
 <?php
 /*
  * telepraxis-app.php
- * Version: 4.0.0
+ * Version: 4.0.1
  *
  * Fortgeführter Changelog (niemals entfernen, nur ergänzen):
+ * - v4.0.1: SMS-Dienst im App-Installer einrichten, starten und prüfen.
  * - v4.0.0: Gemeinsame SMS-Vorlagen mit Bearbeitung und Zeichenzähler.
  *   Die SMS-API für Kienzlesms nutzt den bestehenden Versandworker.
  * - v3.9.10: Der Aktenaufruf verwendet die bestätigte Nebenstelle als GDT-Ziel.
@@ -159,7 +160,7 @@ define('TELEPRAXIS_APP', true);
 require_once __DIR__ . '/telepraxis-sms.php';
 
 const TELEPRAXIS_APP_NAME = 'kienzlefon app';
-const TELEPRAXIS_APP_VERSION = '4.0.0';
+const TELEPRAXIS_APP_VERSION = '4.0.1';
 const TELEPRAXIS_INBOX_DIR = __DIR__ . DIRECTORY_SEPARATOR . 'inbox';
 const TELEPRAXIS_POLL_INTERVAL_MS = 5000;
 const TELEPRAXIS_DEFAULT_TIMEZONE = 'Europe/Berlin';

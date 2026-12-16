@@ -40,7 +40,7 @@ class Commands(unittest.TestCase):
     def test_module_directory_and_bash_from_other_directory(self):
         self.assertEqual(set((self.package / "scripts/app-dateien.txt").read_text().splitlines()), PAYLOAD)
         meta = api.inspect_package(self.package)
-        self.assertEqual(meta["version"], "4.0.0")
+        self.assertEqual(meta["version"], "4.0.1")
         self.assertEqual(meta["schnittstelle"], 1)
         self.assertEqual(set(meta["funktionen"]), set(api.FEATURES))
         before = digest_tree(self.package)
@@ -176,6 +176,25 @@ class ModuleTests(unittest.TestCase):
     def app(self):
         self.inputs = "TestApp\nTestSMS\n"
         self.call("--installieren", "--rollenplan","app","--praxis","praxis")
+        self.assert_status("app")
+
+    def test_sms_option_only_for_app_and_not_in_automatic_preflight(self):
+        for role in ("kanal", "formular", "app", "app-abholer"):
+            self.m.before = api.status(api.VERSION, "praxis", api.ROLES[role])
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch("builtins.input", return_value="6"):
+                if "app" in api.ROLES[role]:
+                    self.assertEqual(self.m.configuration(), "sms")
+                else:
+                    with self.assertRaises(api.Problem):
+                        self.m.configuration()
+        self.app()
+        self.plan("konfigurieren")
+        self.call("--pruefen")
+        self.assertFalse(any("telepraxis-sms-worker.service" in event for event in self.events))
+        self.call("--konfigurieren", answers=["6","0"], code=2)
+        self.assertTrue(any("telepraxis-sms-worker.service" in event for event in self.events))
+        self.assertFalse(any(event[0] == "start" and "telepraxis-sms-worker.service" in event
+                             for event in self.events))
         self.assert_status("app")
 
     def test_gdt_on_app_operations_only_and_readonly_preflight(self):

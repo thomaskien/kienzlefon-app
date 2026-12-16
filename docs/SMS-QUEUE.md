@@ -2,6 +2,13 @@
 
 Maßgeblich ist das IONOS-Repository; siehe [Repository-Zuordnung](SMS-REPOSITORIES.md).
 
+## Einrichtung mit der Praxis-App ab 4.0.1
+
+Im Universalinstaller nach dem App-Update **Komponente konfigurieren →
+Kienzlefon-App → 6** wählen. [Anleitung zum SMS-Dienst](INSTALLER.md#sms-dienst-einrichten).
+Der Assistent nutzt die gemeinsame SMS-Konfiguration. Der manuelle Aufbau
+weiter unten beschreibt auch Installationen mit getrennter Konfiguration.
+
 ## Gemeinsame SMS ab App 4.0.0
 
 Die [SMS-API 1 für Kienzlesms](SMS-API-1.md) nutzt diese bestehende Queue.

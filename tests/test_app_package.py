@@ -29,7 +29,7 @@ PAYLOAD = WEB | {
     "telepraxis-sms-journal.php", "telepraxis-sms-receive.php", "telepraxis-sms-receive-store.php",
     "config/sms-queue-web.example.json", "config/sms-queue-worker.example.json",
     "config/telephony-config.example.php", "config/telepraxis-sms-worker.service",
-    "scripts/pack.sh", "scripts/telefonie-einrichten.py", "scripts/asterisk-nebenstellen.py", "scripts/gdt_freigabe.py",
+    "scripts/pack.sh", "scripts/telefonie-einrichten.py", "scripts/asterisk-nebenstellen.py", "scripts/gdt_freigabe.py", "scripts/sms_dienst.py",
     "config/kienzlefon-app-asterisk.service", "docs/INSTALLER.md", "docs/APP-UPDATE.md", "docs/SMS-API-1.md",
 }
 

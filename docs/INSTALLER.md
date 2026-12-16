@@ -1,6 +1,6 @@
 # Komponente kienzlefon-app
 
-## App 4.0.0 und Modulschnittstelle 1
+## App 4.0.1 und Modulschnittstelle 1
 
 Das Modul kann allein oder über den Kienzle-Universalinstaller ab 1.13 laufen.
 Im vollständig entpackten Verzeichnis `kienzlefon-app` öffnet der erste Befehl
@@ -55,11 +55,50 @@ Anmeldung an der SMS-API. Darum für die gesamte Praxis-App einschließlich
 API denselben geschützten Webserverbereich verwenden. Keinen öffentlichen
 Proxy, Gastzugang oder Mitschnitt der Anfragedaten freischalten.
 
-Für den externen Versand in der vorhandenen SMS-Konfiguration **Queue**
-und als Zustellweg **FRITZ!Box** oder **seven.io** verwenden. Der laufende
-Worker und die Web-App müssen dieselbe lokale Queue verwenden. Das Update
-berücksichtigt den bereits vorhandenen Worker. Kontrollieren lässt sich die
-Bereitschaft ohne Testversand über `info` der [SMS-API 1](SMS-API-1.md).
+#### SMS-Dienst einrichten
+
+Ab App **4.0.1** zuerst die App aktualisieren. Dann im Universalinstaller
+**Bestehende Komponente konfigurieren → Kienzlefon-App → 6 SMS-Dienst einrichten und konfigurieren**
+wählen. Die Funktion gibt es für die Praxis-App mit und ohne SSH-Abholer.
+Ein Update alleine startet keinen bisher fehlenden oder gestoppten SMS-Dienst.
+
+1. In der SMS-Konfiguration der Web-App den Zustellprovider **FRITZ!Box**
+   oder **seven.io** und dessen Zugangsdaten speichern. Bestehende Daten
+   werden weiterverwendet. Den Datenbankpfad bei der Ersteinrichtung ohne
+   vorhandene Queue leer lassen.
+2. Unter Punkt 6 die angezeigte Zahl wartender SMS und den Zustellweg prüfen.
+   **1** richtet Dienstkonto, Programme, Queue und systemd-Dienst ein und
+   startet ihn. Bei wartenden SMS erst nach Prüfung mit **j** bestätigen.
+   **Enter** oder **n** bricht ab. Ein laufender Dienst kann bestehende
+   Aufträge bereits vor der Bedienung des Menüs abarbeiten.
+3. Der Installer wartet auf eine neue Bereitschaftsmeldung aus der Queue,
+   aktiviert den Autostart und setzt den Standard-Provider auf **Queue**.
+   Die Bereitschaft zeigt den lokalen Betriebszustand. Die Prüfung erzeugt
+   keine Test-SMS und garantiert keine Zustellung.
+4. Bei späteren Änderungen der Zugangsdaten in der Web-App Punkt **6 → 1**
+   erneut aufrufen, damit der Worker die geänderten Einstellungen lädt.
+
+Weitere Befehle im SMS-Menü
+
+- **2** stoppt nach Bestätigung den Dienst und schaltet den Autostart aus.
+  Datenbank und Einstellungen bleiben erhalten. Im Queue-Modus können
+  weitere Kartenaufträge warten. Kienzlesms benötigt einen laufenden Worker.
+- **3** zeigt den Zustand von Dienst, Autostart, Queue und SMS-API ohne Versand.
+- **4** richtet den inaktiven Dienst und die Datenbank ohne Start und ohne
+  Autostart ein. Das geht bereits vor Eingabe der Zugangsdaten. Anschließend
+  kann in der Web-App der angezeigte Queue-Pfad verwendet werden.
+- **0** bricht ab.
+
+Die Installation verwendet das Dienstkonto `telepraxis-sms` mit der
+Praxisgruppe `tp-<praxis>`. Die Web-App und der Worker lesen dieselbe
+`/srv/telepraxis/<praxis>/config/sms-credentials.json`. Eine neue Datenbank
+heißt dort `sms-queue.sqlite`. Vorhandene Queue-Dateien im selben Ordner
+oder unter `/var/lib/telepraxis-sms` bleiben am konfigurierten Ort.
+Die Unit `telepraxis-sms-worker.service` startet die Programme aus
+`/opt/telepraxis-sms`. Eigene Dienstdefinitionen, separate Empfangsinstallationen
+und andere Datenpfade werden vom Assistenten nicht überschrieben.
+Bei fehlender Startbestätigung vor einem weiteren Versuch den Auftragsstatus
+prüfen. Bereits angenommene Aufträge können verschickt worden sein.
 
 ### SSH-Zugang des Abholers
 
@@ -268,7 +307,7 @@ erteilen keine Gesprächsberechtigung.
 Im Projektordner `ionos` unter macOS oder Linux mit Bash und Python 3 ausführen. Das Ausgabeverzeichnis muss existieren.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.0.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.1.tar.gz
 ```
 
 Die Komponenten-ID und das oberste Archivverzeichnis heißen `kienzlefon-app`.
@@ -283,7 +322,7 @@ Nach der Vergabe der Inbox-Gruppe startet das Zielsetup die laufenden Apache-, n
 Auf jedem beteiligten Linux-Host dieselbe Paketversion außerhalb des Webroots entpacken. Die folgenden Befehle verwenden beispielhaft `/opt/installer` als vorhandenes Entpackverzeichnis. `kanal1` durch den lokalen Zielbenutzer ersetzen und für beide Aufrufe auf dem App-Zielsystem beibehalten.
 
 ```bash
-sudo tar -xzf /absoluter/pfad/kienzlefon-app-4.0.0.tar.gz -C /opt/installer
+sudo tar -xzf /absoluter/pfad/kienzlefon-app-4.0.1.tar.gz -C /opt/installer
 PAKET=/opt/installer/kienzlefon-app
 ZIELBENUTZER=kanal1
 ```

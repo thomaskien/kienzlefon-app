@@ -2,7 +2,15 @@
 
 Kompakte Web-App zur Bearbeitung eingehender JSON-Vorgänge aus der konfigurierten Inbox.
 
-[Installationspaket 4.0.0 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.0) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+[Installationspaket 4.0.1 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.1) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+
+**SMS-Dienst mit 4.0.1 aktivieren**
+
+Ein Update allein startet keinen fehlenden oder gestoppten SMS-Dienst.
+Nach dem Update im Universalinstaller **4 – Bestehende Komponente konfigurieren
+→ Kienzlefon-App → 6 – SMS-Dienst einrichten und konfigurieren → 1** wählen.
+Wartende SMS werden nach Bestätigung mit `j` verschickt. Mit **6 → 4** lässt
+sich der Dienst ohne Start einrichten. [Anleitung und Statusprüfung](docs/INSTALLER.md#sms-dienst-einrichten)
 
 **4.0.0** ergänzt gemeinsame SMS-Vorlagen. In einer Karte unter **In Bearbeitung**
 auf **SMS** klicken, eine Vorlage auswählen oder einen eigenen Text schreiben.
@@ -506,7 +514,7 @@ Das Ziel ist, dass sensible JSON-Daten:
 Für den gemeinsamen Installer die Komponente im Projektordner `ionos` packen.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.0.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.1.tar.gz
 ```
 
 Die Aufrufe für Schlüsselvorbereitung vor dem Fon-Setup, Zielinstallation, Quellkanal und Update stehen in der [Anleitung für den gemeinsamen Installer](docs/INSTALLER.md).

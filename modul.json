@@ -1,6 +1,6 @@
 {
   "modul": "kienzlefon-app",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "schnittstelle": 1,
   "installer": "kienzlefon-app-installieren.sh",
   "funktionen": ["app", "abholer", "abrufkanal", "formularempfang"],

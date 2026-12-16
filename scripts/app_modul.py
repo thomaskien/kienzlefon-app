@@ -1,7 +1,8 @@
-"""Kienzlefon-App 4.0.0 – gemeinsame Modulschnittstelle 1.
+"""Kienzlefon-App 4.0.1 – gemeinsame Modulschnittstelle 1.
 
 Der Bash-Einstieg übergibt den bereits geladenen Einzel-Updater als Bibliothek.
 Lesende Befehle legen weder ein Register noch eine Sperr- oder Statusdatei an.
+4.0.1 · SMS-Dienst für die Praxis-App einrichten und prüfen.
 4.0.0 · Gemeinsame SMS-Vorlagen und SMS-API im Webroot.
 3.9.10 · Aktenaufruf über die gewählte Nebenstelle.
 3.9.9 · Lokale GDT-Freigabe der T2med-Middleware bei App-Aktionen prüfen.
@@ -25,7 +26,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULE = "kienzlefon-app"
-VERSION = "4.0.0"
+VERSION = "4.0.1"
 ENTRY = "kienzlefon-app-installieren.sh"
 TARGET = "zielserver-vorbereiten-v1.8.sh"
 CHANNEL = "quellserver-benutzer-erzeugen-v1.8.sh"
@@ -38,7 +39,7 @@ EMPTY = {"modul": MODULE, "version": None, "funktionen": {}}
 NUMBER = r"[0-9]+(?:\.[0-9]+){0,3}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?(?:\+[a-zA-Z0-9.-]+)?"
 PRACTICE = re.compile("[a-z][a-z0-9-]{0,28}")
 FETCH = "telepraxis_fetch_and_decrypt_"
-HELP = """Kienzlefon-App 4.0.0 · Modulschnittstelle 1
+HELP = """Kienzlefon-App 4.0.1 · Modulschnittstelle 1
 Ohne Argumente öffnet sich die interaktive Einrichtung.
 --status | --pruefen | --update | --konfigurieren
 --installieren oder --konfigurieren mit --rollenplan app|app-abholer|kanal|formular --praxis NAME"""
@@ -152,6 +153,7 @@ def inspect_package(root, syntax=True):
     files = listing.read_text().splitlines()
     required = {ENTRY, TARGET, CHANNEL, NGINX, "modul.json", "scripts/app_modul.py", "scripts/app-dateien.txt",
                 "scripts/telefonie-einrichten.py", "scripts/asterisk-nebenstellen.py", "scripts/gdt_freigabe.py", "scripts/pack.sh",
+                "scripts/sms_dienst.py",
                 "config/kienzlefon-app-asterisk.service", "kienzlefon-app-update-v1.0.sh",
                 "telepraxis-app.php", "telepraxis-telephony.php", "telepraxis-telephony-schema.json",
                 "telepraxis-telephony.js", "telepraxis-receive.php", "kontakt.php", "telepraxis_fetch_and_decrypt.sh",
@@ -726,6 +728,7 @@ class Module:
             choices["3"] = ("Externe Middleware verbinden", "extern")
             choices["4"] = ("Lokale Asterisk-Anzeige einrichten", "asterisk")
             choices["5"] = ("Nebenstellenanzeige prüfen", "pruefen")
+            choices["6"] = ("SMS-Dienst einrichten und konfigurieren", "sms")
         elif "formularempfang" not in active:
             choices["2"] = ("Formularempfang und Verschlüsseler ergänzen", "formular")
         else:
@@ -761,7 +764,14 @@ class Module:
             self.gdt(False)
             return
         self.verify(self.before)
-        if selection == "nginx":
+        if selection == "sms":
+            require("app" in features(self.before), "Der SMS-Dienst benötigt die Praxis-App.")
+            helper = runpy.run_path(str(self.package / "scripts/sms_dienst.py"))
+            try:
+                helper["Service"](self).menu(answer, confirm)
+            except helper["SmsError"] as exc:
+                raise Problem(str(exc), exc.code) from None
+        elif selection == "nginx":
             check_calls(self.root)
             require(not subprocess.run(["bash", self.package / NGINX]).returncode,
                     "Webbasis nicht eingerichtet.", 1)

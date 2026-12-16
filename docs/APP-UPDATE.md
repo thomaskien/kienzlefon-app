@@ -6,6 +6,12 @@ Im Standardaufbau verwendet der [Modulinstaller](INSTALLER.md) den bisherigen
 Updater für die Praxis-App und übernimmt auch die Pflege eines Quellkanals.
 Das Modul erkennt die installierte Rolle selbst.
 
+Ab **4.0.1** lässt sich ein noch fehlender Versanddienst nach dem Update
+unter [Kienzlefon-App → 6 → 1](INSTALLER.md#sms-dienst-einrichten) aktivieren.
+Die Zahl der wartenden SMS vor der Freigabe prüfen. **6 → 4** richtet den
+Dienst ohne Start ein. Ein normaler Updateaufruf behält den bisherigen
+Betriebszustand bei.
+
 Ab **4.0.0** die Web-App und den bereits installierten SMS-Worker zusammen
 aktualisieren. Die [SMS-API 1](SMS-API-1.md) ist wie die App auf das
 geschützte Praxisnetz zu begrenzen. Sie verwendet keine eigene Anmeldung.
