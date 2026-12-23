@@ -1,7 +1,8 @@
-"""Kienzlefon-App 4.0.1 – gemeinsame Modulschnittstelle 1.
+"""Kienzlefon-App 4.1.1 – gemeinsame Modulschnittstelle 1.
 
 Der Bash-Einstieg übergibt den bereits geladenen Einzel-Updater als Bibliothek.
 Lesende Befehle legen weder ein Register noch eine Sperr- oder Statusdatei an.
+4.1.1 · Offene Anrufe nach Rückrufnummer gruppieren und Nebenstellenliste fixieren.
 4.0.1 · SMS-Dienst für die Praxis-App einrichten und prüfen.
 4.0.0 · Gemeinsame SMS-Vorlagen und SMS-API im Webroot.
 3.9.10 · Aktenaufruf über die gewählte Nebenstelle.
@@ -26,7 +27,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 MODULE = "kienzlefon-app"
-VERSION = "4.0.1"
+VERSION = "4.1.1"
 ENTRY = "kienzlefon-app-installieren.sh"
 TARGET = "zielserver-vorbereiten-v1.8.sh"
 CHANNEL = "quellserver-benutzer-erzeugen-v1.8.sh"
@@ -39,7 +40,7 @@ EMPTY = {"modul": MODULE, "version": None, "funktionen": {}}
 NUMBER = r"[0-9]+(?:\.[0-9]+){0,3}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?(?:\+[a-zA-Z0-9.-]+)?"
 PRACTICE = re.compile("[a-z][a-z0-9-]{0,28}")
 FETCH = "telepraxis_fetch_and_decrypt_"
-HELP = """Kienzlefon-App 4.0.1 · Modulschnittstelle 1
+HELP = """Kienzlefon-App 4.1.1 · Modulschnittstelle 1
 Ohne Argumente öffnet sich die interaktive Einrichtung.
 --status | --pruefen | --update | --konfigurieren
 --installieren oder --konfigurieren mit --rollenplan app|app-abholer|kanal|formular --praxis NAME"""

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# v4.1.1 – Offene Anrufe nach Rückrufnummer gruppieren und Nebenstellenliste fixieren.
 # v4.0.1 – SMS-Dienst im Konfigurationsmenü einrichten und prüfen.
 # v4.0.0 – SMS-API und gemeinsame Vorlagen installieren.
 # v3.9.10 – Aktenaufruf für die gewählte Nebenstelle.

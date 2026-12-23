@@ -1,5 +1,51 @@
 # Changelog der kienzlefon app
 
+## [4.1.1](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.1.1) · 23. Dezember 2026
+
+Dieses Release enthält alle Änderungen seit 4.0.1.
+
+### 4.1.1 · Nebenstellen dauerhaft anzeigen
+
+Mit dem Häkchen neben **Nebenstellen** bleibt die Liste geöffnet. Der Browser
+merkt sich die Einstellung. Bei fixierter Liste schaltet **T** nur die
+Tastenkürzel ein und aus.
+
+### 4.1.0 · Mehrere Anrufe zur selben Rückrufnummer
+
+- Die Übersicht fasst offene Anrufe mit derselben Rückrufnummer zusammen.
+  Sie zeigt die Anzahl der Anrufe und markiert die Gruppe als dringend,
+  sobald ein Anruf dringend ist. Bei unterschiedlichen Namen oder Geburtsdaten
+  erscheint ein Hinweis. Die Anrufer-ID allein genügt für die Gruppierung nicht.
+- Unter **In Bearbeitung** stehen die Anrufe in der Reihenfolge ihres Eingangs.
+  Neue Nachrichten sind hervorgehoben und lassen sich mit **Gesehen** bestätigen.
+- Alle Anrufe einer Gruppe lassen sich gemeinsam öffnen, zurücksetzen, drucken
+  und kopieren. Jeder Anruf behält seine eigene Datei. Namen, Teilanliegen,
+  Kommentare, SMS, Dringlichkeit und Abschluss bleiben je Anruf getrennt.
+
+### 4.0.4 · Benutzer bei Telefon-Lesezeichen beibehalten
+
+Ein Lesezeichen mit `arbeitsplatz` ohne `benutzer` behält den aktuellen Benutzer
+bei. Ein per Link vorgegebener Name hat im selben Tab Vorrang, bis die Angaben
+gespeichert werden oder die App ohne Vorgaben geöffnet wird.
+
+### 4.0.3 · Kommentare in der Übersicht
+
+Karten und Tabellen zeigen alle gespeicherten Kommentare zu Vorgängen in
+Bearbeitung. Auch nach **Zurücksetzen**, **Fertig** und **Wiederherstellen**
+bleiben die Kommentare in der jeweiligen Übersicht sichtbar.
+
+### 4.0.2 · Rufnummern, Kopfzeile und Sortierung
+
+- Rufnummern haben eine Kopiertaste und einen Hinweis zum Anrufen.
+  Beim Eintragen oder Wechseln des Benutzers bleibt das gewählte Telefon erhalten.
+- **Aktuelle Anrufer** und **Warteschleife** haben feste Plätze in der Kopfzeile.
+  **Anrufe heute** ist farblich abgestuft. Fehlt der Benutzer oder das Telefon,
+  warnt die App mit einer orangefarbenen Leiste.
+- **Dringend** zählt nur offene Vorgänge. In der mittleren Spalte erscheinen
+  dringende Vorgänge zuerst, dann neue und zuletzt die übrigen in Bearbeitung.
+
+[Installationspaket](https://github.com/thomaskien/kienzlefon-app/releases/download/v4.1.1/kienzlefon-app-4.1.1.tar.gz) · [SHA-256-Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/download/v4.1.1/kienzlefon-app-4.1.1.tar.gz.sha256) · [Änderungen seit 4.0.1](https://github.com/thomaskien/kienzlefon-app/compare/v4.0.1...v4.1.1)
+
 ## [4.0.1](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.1) · 16. Dezember 2026
 
 ### SMS-Dienst nach dem Update aktivieren

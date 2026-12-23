@@ -1,6 +1,6 @@
 # Komponente kienzlefon-app
 
-## App 4.0.1 und Modulschnittstelle 1
+## App 4.1.1 und Modulschnittstelle 1
 
 Das Modul kann allein oder über den Kienzle-Universalinstaller ab 1.13 laufen.
 Im vollständig entpackten Verzeichnis `kienzlefon-app` öffnet der erste Befehl
@@ -307,7 +307,7 @@ erteilen keine Gesprächsberechtigung.
 Im Projektordner `ionos` unter macOS oder Linux mit Bash und Python 3 ausführen. Das Ausgabeverzeichnis muss existieren.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.1.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.1.1.tar.gz
 ```
 
 Die Komponenten-ID und das oberste Archivverzeichnis heißen `kienzlefon-app`.
@@ -322,7 +322,7 @@ Nach der Vergabe der Inbox-Gruppe startet das Zielsetup die laufenden Apache-, n
 Auf jedem beteiligten Linux-Host dieselbe Paketversion außerhalb des Webroots entpacken. Die folgenden Befehle verwenden beispielhaft `/opt/installer` als vorhandenes Entpackverzeichnis. `kanal1` durch den lokalen Zielbenutzer ersetzen und für beide Aufrufe auf dem App-Zielsystem beibehalten.
 
 ```bash
-sudo tar -xzf /absoluter/pfad/kienzlefon-app-4.0.1.tar.gz -C /opt/installer
+sudo tar -xzf /absoluter/pfad/kienzlefon-app-4.1.1.tar.gz -C /opt/installer
 PAKET=/opt/installer/kienzlefon-app
 ZIELBENUTZER=kanal1
 ```

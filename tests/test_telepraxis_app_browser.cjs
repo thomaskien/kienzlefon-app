@@ -52,6 +52,43 @@ async function checkSmsTemplates(page) {
     await editor.locator('[data-toggle-sms]').click();
 }
 
+async function checkCallbackGroup(page, site, reload) {
+    const inbox = path.join(site, 'inbox');
+    const first = path.join(inbox, 'first-call.json');
+    const second = path.join(inbox, 'second-call.json');
+    const writeCall = (file, telefon, name, time, dringend) => fs.writeFileSync(file, JSON.stringify({
+        received_at: '2026-10-12T' + time + ':00+02:00',
+        payload: {typ:'rueckruf_details', telefon, nachname:name, grund:'Rückruf ' + name},
+        app: {status:'neu', dringend}
+    }));
+    writeCall(second, '030 55501999', 'Zweiter', '10:12', true);
+    writeCall(first, '+49 30 55501999', 'Erster', '09:01', false);
+    try {
+        await reload();
+        const summary = page.locator('#middle-body article.call-summary.urgent');
+        assert.match(await summary.locator('.call-badge').textContent(), /2 Anrufe/);
+        assert.match(await summary.locator('.call-warning').textContent(), /Unterschiedliche Patientennamen/);
+        await summary.locator('[data-status="in_bearbeitung"]').click();
+        const group = page.locator('#left-column .call-group');
+        await group.waitFor();
+        assert.deepEqual(await group.locator('article').evaluateAll(cards => cards.map(c => c.dataset.entryFile)),
+            ['first-call.json', 'second-call.json']);
+        await group.locator('[data-status="neu"]').click();
+        await summary.waitFor();
+        for (const file of [first, second]) assert.equal(JSON.parse(fs.readFileSync(file)).app.status, 'neu');
+        await summary.locator('[data-status="in_bearbeitung"]').click();
+        await group.locator('[data-entry-file="second-call.json"] [data-status="abgeschlossen"]').click();
+        await group.waitFor({state:'detached'});
+        assert.equal(JSON.parse(fs.readFileSync(second)).app.status, 'abgeschlossen');
+        assert.equal(JSON.parse(fs.readFileSync(first)).app.status, 'in_bearbeitung');
+        assert.equal(await page.locator('[data-summary-key="dringend"] strong').textContent(), '0');
+    } finally {
+        fs.unlinkSync(first);
+        fs.unlinkSync(second);
+        await reload();
+    }
+}
+
 async function checkCompletedCards(context, base, initialList, callId) {
     // A long completed list must scroll without squeezing recordings or actions into the next card.
     const completedPage = await context.newPage();
@@ -160,7 +197,12 @@ async function checkCallNotices(browser, site, base) {
                 status: 'in_bearbeitung', status_updated_benutzer: 'Julia', status_updated_arbeitsplatz: 'anderer-platz', comments: []},
         };
         fs.writeFileSync(path.join(site, 'inbox', 'example.json'), JSON.stringify(entry));
-        fs.writeFileSync(path.join(site, 'inbox', 'other.json'), JSON.stringify({...entry, app: {...entry.app, status_updated_benutzer: 'Anna', status_updated_arbeitsplatz: 'empfang-1'}}));
+        // Keep the two independent work lists separate even with callback grouping.
+        const other = structuredClone(entry);
+        other.payload.telefon = other.app.rufnummernaufloesung[0].nummer = '+493055501114';
+        other.app.status_updated_benutzer = 'Anna';
+        other.app.status_updated_arbeitsplatz = 'empfang-1';
+        fs.writeFileSync(path.join(site, 'inbox', 'other.json'), JSON.stringify(other));
         const fixtures = JSON.parse(fs.readFileSync(path.join(root, 'docs/telefonie-v1/fixtures.json'))).fixtures;
         const fixture = name => structuredClone(fixtures.find(item => item.name === name).body);
         const token = randomBytes(32).toString('hex');
@@ -433,6 +475,9 @@ async function checkCallNotices(browser, site, base) {
             localStorage.setItem('telepraxis_client_id', 'alter-platz');
         });
         await ready(base + '?arbeitsplatz=empfang-1');
+        assert.equal(await page.locator('#user-input-setup').inputValue(), 'Alter Benutzer');
+        assert.equal(await page.locator('#place-setup-row').isVisible(), false);
+        await ready(base + '?benutzer=&arbeitsplatz=empfang-1');
         assert.equal(await page.locator('#user-input-setup').inputValue(), '');
         assert.equal(await page.locator('#workplace-input-setup').inputValue(), 'empfang-1');
         assert.equal(await page.locator('#workplace-input-setup').isVisible(), false);
@@ -481,15 +526,19 @@ async function checkCallNotices(browser, site, base) {
         const phoneButton = page.locator('#left-column .header-matches .phone-link');
         const phoneTip = page.locator('#phone-tooltip');
         await phoneButton.hover();
-        assert.equal(await phoneTip.isVisible(),false);
+        await phoneTip.waitFor();
+        assert.equal(await phoneTip.textContent(), 'Nummer anrufen');
         const veryNarrow = await page.addStyleTag({content:'#left-column .header-matches {width:72px}'});
         await phoneButton.hover();
         await phoneTip.waitFor();
-        assert.equal(await phoneTip.textContent(), await phoneButton.textContent());
+        assert.equal(await phoneTip.textContent(), (await phoneButton.textContent()) + ' · Nummer anrufen');
         const tipBox = await phoneTip.boundingBox(), phoneBox = await phoneButton.boundingBox();
         assert.ok(tipBox.y + tipBox.height <= phoneBox.y);
         await veryNarrow.evaluate(el => el.remove());
+        await page.mouse.move(0, 0);
         await phoneTip.waitFor({state:'hidden'});
+        await page.locator('#left-column .header-matches [data-copy-phone]').click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '03055501111');
         // Polling must preserve the open comment, draft, focus and selection.
         await page.locator('#left-column [data-toggle-comment]').click();
         const editor = page.locator('#left-column textarea[data-comment-input]');
@@ -525,7 +574,7 @@ async function checkCallNotices(browser, site, base) {
         assert.equal(copied.searchParams.get('arbeitsplatz'), 'empfang-1');
         assert.equal(copied.searchParams.has('benutzer'), false);
         await ready(copied.href);
-        assert.equal(await page.locator('#user-input-setup').inputValue(), '');
+        assert.equal(await page.locator('#user-input-setup').inputValue(), 'Julia');
         await ready(base + '?benutzer=Dr.%20M%C3%BCller');
         assert.equal(await page.locator('#user-input-setup').inputValue(), 'Dr. Müller');
         assert.equal(await page.locator('#workplace-input-setup').inputValue(), '');
@@ -566,19 +615,18 @@ async function checkCallNotices(browser, site, base) {
                     fits: chips.every(chip => {
                         const r = chip.getBoundingClientRect();
                         return r.left >= bounds.left - 1 && r.right <= bounds.right + 1
-                            && Math.abs((r.top + r.bottom - menu.top - menu.bottom) / 2) < 1;
+                            && r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1
+                            && (r.left >= menu.right || r.right <= menu.left || r.top >= menu.bottom || r.bottom <= menu.top);
                     }), overflow: document.documentElement.scrollWidth > innerWidth};
             });
             assert.ok(Math.abs(layout.titleY - layout.menuY) < 20, `header alignment ${width}: ${JSON.stringify(layout)}`);
             assert.ok(layout.menuRight <= width && layout.titleRight <= layout.menuLeft && layout.fits, `header fit ${width}: ${JSON.stringify(layout)}`);
             assert.equal(await page.locator('#place-setup-row').isVisible(), false);
             assert.equal(layout.overflow, false, `horizontal overflow ${width}`);
-            if (width === 2400) {
-                assert.equal(layout.visible, layout.total);
-                assert.equal(layout.meta, true);
-            }
+            assert.equal(layout.visible, 7);
+            assert.equal(layout.total, 7);
+            if (width === 2400) assert.equal(layout.meta, true);
             if (width <= 390) {
-                assert.ok(layout.visible < layout.total);
                 assert.equal(layout.meta, false);
             }
         };
@@ -589,6 +637,8 @@ async function checkCallNotices(browser, site, base) {
                 await page.screenshot({path: path.join(process.env.V36_SCREENSHOT_DIR, `v36-${width}.png`), fullPage: false});
             }
         }
+        await page.locator('[data-view-target="middle"][data-view-mode="cards"]').click();
+        await checkCallbackGroup(page, site, () => ready(base));
         // The table button transfers the entry to the current user's work list.
         await ready(base + '?benutzer=Julia&arbeitsplatz=empfang-2');
         await page.locator('[data-view-target="middle"][data-view-mode="table"]').click();
@@ -776,7 +826,7 @@ async function checkCallNotices(browser, site, base) {
         await page.waitForResponse(r => r.url().includes('action=status'));
         assert.match(await page.locator('[data-summary-key="heute"] strong').textContent(), /^\d+$/);
         overviewName = 'overview-control-unavailable-statistics-current';
-        await page.waitForFunction(() => !document.querySelector('[data-summary-key="warte"]'));
+        await page.waitForFunction(() => document.querySelector('[data-summary-key="warte"] strong')?.textContent === '—');
         assert.match(await page.locator('[data-summary-key="heute"] strong').textContent(), /^\d+$/);
         assert.ok(await page.locator('.patient-hit').count());
         await page.locator('#menu-toggle-btn').click();
@@ -786,7 +836,7 @@ async function checkCallNotices(browser, site, base) {
         await page.locator('#menu-toggle-btn').click();
         await page.locator('#telephony-panel summary').click();
         for (const width of [2400, 1600, 1000, 600, 390, 320, 2400]) await checkHeader(width);
-        assert.equal(await page.locator('.telephony-counter:visible').count(), 1);
+        assert.equal(await page.locator('.telephony-counter:visible').count(), 3);
 
         // Install the optional scoped credentials into this isolated fixture.
         fs.writeFileSync(tokenFile+'.workplace', deskToken, {mode:0o600});
@@ -827,16 +877,31 @@ async function checkCallNotices(browser, site, base) {
         checkExtensionLayout = true;
         await page.evaluate(() => {localStorage.setItem('kienzlefon_t2med_patient_enabled','1'); localStorage.setItem('kienzlefon_telephony_enabled','1');});
         await ready(base+'?benutzer=Julia&arbeitsplatz=empfang-1');
-        assert.equal(await page.locator('[data-summary-key="ai"]').count(),0);
+        const aiStat = page.locator('#menu-stats .menu-stat-line').filter({hasText: /^AI/});
+        assert.equal(await aiStat.count(),0);
         aiEnabled=true;
-        await page.waitForFunction(() => document.querySelector('[data-summary-key="ai"] strong')?.textContent === '0');
+        await aiStat.waitFor({state:'attached'});
+        assert.equal(await aiStat.locator('strong').textContent(), '0');
         aiEnabled=false;
-        await page.waitForFunction(() => !document.querySelector('[data-summary-key="ai"]'));
+        await aiStat.waitFor({state:'detached'});
         const announce = page.locator('[data-entry-file="lookup-demo.json"]');
         await announce.locator('[data-patient="57"]').click();
         await page.waitForFunction(() => document.querySelector('#message').textContent.includes('Testauftrag'));
         assert.equal(workOrders.at(-1).patient_number,57);
         assert.equal(workOrders.at(-1).client_id,'empfang-1');
+        const pin = page.locator('#extensions-pinned');
+        await pin.check();
+        await ready(base+'?benutzer=Julia&arbeitsplatz=empfang-1');
+        await page.waitForSelector('#telephony-panel[open] [data-dial="201"]:enabled');
+        assert.equal(await pin.isChecked(),true);
+        await page.keyboard.press('t');
+        await page.waitForSelector('#telephony-panel[open] .telephony-extension kbd');
+        await page.keyboard.press('t');
+        assert.equal(await page.locator('.telephony-extension kbd').count(),0);
+        assert.deepEqual(await page.locator('.telephony-tools kbd').allTextContents(),['V','W','X']);
+        assert.equal(await page.locator('#telephony-panel').evaluate(el => el.open),true);
+        await pin.uncheck();
+        await page.locator('#telephony-panel summary').click();
         await page.keyboard.press('t');
         await page.waitForSelector('#telephony-panel[open] kbd');
         await page.waitForSelector('[data-state="unknown"] [data-dial="987654321012"]');
@@ -907,7 +972,8 @@ async function checkCallNotices(browser, site, base) {
             const number = el.querySelector('.call-number').getBoundingClientRect();
             return number.top < el.querySelector('b').getBoundingClientRect().bottom;
         }));
-        assert.equal(await unknown.locator('button').count(),0);
+        assert.equal(await unknown.locator('button:not([data-copy-phone])').count(),0);
+        assert.equal(await unknown.locator('button[data-copy-phone]').getAttribute('data-copy-phone'),'01701234567');
         assert.equal(await incoming.locator('[data-menu]').count(), 0);
         for (const id of ['demo-call','incoming','unknown-call']) {
             const aligned = await page.locator(`[data-call-id="${id}"] .call-line`).evaluate(line => {
@@ -970,8 +1036,10 @@ async function checkCallNotices(browser, site, base) {
         assert.equal(await selectedBox.isChecked(),true);
 
         // Keyboard selection of whole cards, independent of checkboxes in the table.
-        fs.writeFileSync(path.join(site,'inbox','key-first.json'), JSON.stringify(inputRecord));
-        fs.writeFileSync(path.join(site,'inbox','key-second.json'), JSON.stringify(inputRecord));
+        for (const [file, telefon] of [['key-first.json','03055502223'], ['key-second.json','03055502224']]) {
+            fs.writeFileSync(path.join(site,'inbox',file), JSON.stringify({...inputRecord,
+                payload: {...inputRecord.payload, telefon}}));
+        }
         await page.locator('[data-view-target="middle"][data-view-mode="cards"]').click();
         await page.locator('#middle-body [data-entry-file="key-second.json"]').waitFor();
         await page.locator('.middle-column .area-open').focus();
@@ -1387,7 +1455,7 @@ async function checkCallNotices(browser, site, base) {
         const phoneOnly = await page.evaluate(()=>navigator.clipboard.readText());
         assert.equal(phoneOnly,base+'?arbeitsplatz=201');
         await bookmarkReady(phoneOnly,'201',4);
-        assert.equal(await page.locator('#user-input-setup').inputValue(),'');
+        assert.equal(await page.locator('#user-input-setup').inputValue(),'Test');
         await bookmarkReady(base+'?benutzer=Julia','201',4);
         await bookmarkReady(base+'?benutzer=Test&arbeitsplatz=3.00','201',4);
         await bookmarkReady(base+'?benutzer=Test&arbeitsplatz=300&arbeitsplatz=201','201',4);

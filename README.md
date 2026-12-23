@@ -2,9 +2,14 @@
 
 Kompakte Web-App zur Bearbeitung eingehender JSON-Vorgänge aus der konfigurierten Inbox.
 
-[Installationspaket 4.0.1 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.0.1) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
+[Installationspaket 4.1.1 und Prüfsumme](https://github.com/thomaskien/kienzlefon-app/releases/tag/v4.1.1) · [Changelog](CHANGELOG.md) · [Update-Anleitung](docs/APP-UPDATE.md)
 
-**SMS-Dienst mit 4.0.1 aktivieren**
+**Neu in 4.1.1** · Mit dem Häkchen neben **Nebenstellen** bleibt die Liste
+dauerhaft geöffnet. **T** schaltet dann nur die Tastenkürzel um.
+Seit **4.1.0** fasst die App offene Anrufe mit gleicher Rückrufnummer in der
+Übersicht zusammen. Jeder Anruf lässt sich weiterhin einzeln abschließen.
+
+**SMS-Dienst ab 4.0.1 aktivieren**
 
 Ein Update allein startet keinen fehlenden oder gestoppten SMS-Dienst.
 Nach dem Update im Universalinstaller **4 – Bestehende Komponente konfigurieren
@@ -76,10 +81,16 @@ Die Haupt-App bleibt `telepraxis-app.php`. Für SMS-Versand wird zusätzlich `te
 
 Die App ist für mehrere Arbeitsplätze gedacht:
 
-- **Neu**: neue eingegangene Vorgänge
+- **Neu**: neue Vorgänge und Vorgänge anderer Bearbeiter, dringende zuerst
 - **In Bearbeitung**: nur die Vorgänge des aktuell eingestellten Benutzers
 - **Abgeschlossen**: erledigte Vorgänge
 - **Papierkorb**: gelöschte Vorgänge, nur mit Admin-Funktion sichtbar
+
+Offene Anrufe mit derselben Rückrufnummer erscheinen als Gruppe. In der
+Bearbeitung stehen sie nach Eingangszeit sortiert. Bei unterschiedlichen
+Namen oder Geburtsdaten erscheint ein Hinweis. Die Gruppe lässt sich gemeinsam
+öffnen, zurücksetzen, drucken und kopieren. Kommentare, SMS, Teilanliegen,
+Dringlichkeit und Abschluss bleiben für jeden Anruf getrennt.
 
 Die App legt gelöschte Vorgänge im Unterordner `papierkorb/` der konfigurierten
 Inbox ab. Sie lädt diesen Ordner nur bei geöffnetem Papierkorb und aktiver
@@ -121,8 +132,10 @@ telepraxis-app.php?arbeitsplatz=201
 telepraxis-app.php?benutzer=Julia
 ```
 
-Ein Link mit Telefon allein lässt den Benutzer leer. Ohne URL-Parameter gelten
-die gespeicherten Angaben. Im Verzeichnismodus behält ein reiner Benutzerlink
+Ein Link mit Telefon allein behält den aktuellen Benutzer bei. Ein per Link
+vorgegebener Name hat in diesem Tab Vorrang, bis die Angaben gespeichert werden
+oder die App ohne URL-Parameter geöffnet wird. Dann gelten wieder die
+gespeicherten Angaben. Im Verzeichnismodus behält ein reiner Benutzerlink
 die bereits bestätigte Telefonwahl bei. Der Parameter `arbeitsplatz` gibt die
 gewünschte Nebenstelle vor. Die App prüft die Nummer im aktuellen Verzeichnis
 und lässt die Middleware einen Wechsel bestätigen. Ein Link von einer fremden
@@ -153,9 +166,11 @@ Löschfrist gilt für WAV-Beilagen im Vorgangsordner.
 ## Optionale Telefonieübersicht
 
 Im Hamburger-Menü lassen sich **Telefonie** und **T2med-Patientenanbindung**
-getrennt einschalten. Die Telefonie ergänzt die Zählerleiste um Warteschleife,
-IVR, AI und Anrufe heute. Der Bereich **Nebenstellen** lässt sich darunter
-aufklappen. **Normal** und **ROT** zeigen den bestätigten Stand der Anlage.
+getrennt einschalten. **Anrufe heute**, **Aktuelle Anrufer** und **Warteschleife**
+haben feste Plätze in der Kopfzeile. Fehlende Werte erscheinen als „—“.
+Bei aktivierter AI steht deren Zähler im Menü. Mit dem Häkchen neben
+**Nebenstellen** bleibt die Liste auch nach dem Neuladen geöffnet.
+**Normal** und **ROT** zeigen den bestätigten Stand der Anlage.
 Die Administration und die Middleware geben die Schaltmöglichkeiten vor.
 
 Seit **3.8.4** sind die Nebenstellen nach Nummer sortiert. Links steht die Bezeichnung, rechts die vollständige Nummer. Die Hintergrundfarbe zeigt den Zustand an. Grün bedeutet frei, Orange klingelt, Rot belegt und Grau unbekannt, veraltet oder nicht erreichbar. Die Zifferntasten zur Wahl folgen der angezeigten Reihenfolge.
@@ -177,7 +192,7 @@ verwendet v2.
 
 | Taste | Funktion |
 |---|---|
-| **T** | Nebenstellen auf- oder zuklappen. Beim Öffnen mit T erscheinen die Auswahltasten. |
+| **T** | Nebenstellen auf- oder zuklappen. Bei fixierter Liste nur die Tastenkürzel ein- oder ausschalten. |
 | **V** | Telefonbuch öffnen, auch bei aktiver Nebenstellenauswahl. |
 | **W** | Wahlfeld öffnen, Rufnummer eingeben und mit Enter bestätigen. |
 | **X** | Anrufliste des eigenen Telefons öffnen. Ein Klick auf eine wählbare Kachel ruft die Nummer erneut an. |
@@ -514,7 +529,7 @@ Das Ziel ist, dass sensible JSON-Daten:
 Für den gemeinsamen Installer die Komponente im Projektordner `ionos` packen.
 
 ```bash
-bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.0.1.tar.gz
+bash scripts/pack.sh --output /absoluter/pfad/kienzlefon-app-4.1.1.tar.gz
 ```
 
 Die Aufrufe für Schlüsselvorbereitung vor dem Fon-Setup, Zielinstallation, Quellkanal und Update stehen in der [Anleitung für den gemeinsamen Installer](docs/INSTALLER.md).
