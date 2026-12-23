@@ -1,9 +1,24 @@
 <?php
 /*
  * telepraxis-app.php
- * Version: 4.0.1
+ * Version: 4.1.1
  *
  * Fortgeführter Changelog (niemals entfernen, nur ergänzen):
+ * - v4.1.1: Die Nebenstellenliste lässt sich per Checkbox dauerhaft offen halten.
+ *   Der Browser merkt sich die Einstellung. Bei fixierter Liste schaltet T nur die Tastenkürzel um.
+ * - v4.1.0: Offene Anrufe mit gleicher Rückrufnummer in der Ansicht zusammenfassen.
+ *   - Übersicht mit Anrufzahl, Namenshinweis und gemeinsamer Dringlichkeitsanzeige.
+ *   - Anrufe in der Bearbeitung nach Eingangszeit anzeigen und neue Nachrichten hervorheben.
+ *   - Namen, Teilanliegen, Kommentare, SMS, Dringlichkeit und Abschluss bleiben je Anruf getrennt.
+ *   - Gemeinsames Öffnen, Zurücksetzen, Drucken und Kopieren ohne Zusammenführen der Dateien.
+ * - v4.0.4: Ein Lesezeichen mit arbeitsplatz ohne benutzer behält den aktuellen Benutzer bei.
+ *   Ein im selben Tab per Link vorgegebener Name hat bis zum Speichern oder Öffnen der App ohne Vorgaben Vorrang.
+ * - v4.0.3: Bei Vorgängen in Bearbeitung zeigt die Übersicht alle gespeicherten Kommentare direkt in Karten und Tabellen an.
+ *   - Kommentare bleiben nach „Zurücksetzen“, „Fertig“ und „Wiederherstellen“ in der jeweiligen Übersicht sichtbar.
+ * - v4.0.2: Nummern mit Kopierknopf und Anrufhinweis. Die Telefonwahl bleibt beim Eintragen oder Wechseln des Benutzers erhalten.
+ *   - Feste Zähler für aktuelle Anrufer und Warteschleife. Neue Reihenfolge, farbige Tageszählung und orange Warnleiste bei fehlenden Angaben.
+ *   - „Dringend“ zählt nur aktive, noch nicht abgeschlossene Vorgänge.
+ *   - In der mittleren Spalte stehen dringende Vorgänge zuerst, danach neue und zuletzt die übrigen Vorgänge in Bearbeitung.
  * - v4.0.1: SMS-Dienst im App-Installer einrichten, starten und prüfen.
  * - v4.0.0: Gemeinsame SMS-Vorlagen mit Bearbeitung und Zeichenzähler.
  *   Die SMS-API für Kienzlesms nutzt den bestehenden Versandworker.
@@ -160,7 +175,7 @@ define('TELEPRAXIS_APP', true);
 require_once __DIR__ . '/telepraxis-sms.php';
 
 const TELEPRAXIS_APP_NAME = 'kienzlefon app';
-const TELEPRAXIS_APP_VERSION = '4.0.1';
+const TELEPRAXIS_APP_VERSION = '4.1.1';
 const TELEPRAXIS_INBOX_DIR = __DIR__ . DIRECTORY_SEPARATOR . 'inbox';
 const TELEPRAXIS_POLL_INTERVAL_MS = 5000;
 const TELEPRAXIS_DEFAULT_TIMEZONE = 'Europe/Berlin';
@@ -282,14 +297,16 @@ function tp_valid_tel_href(?string $value): string
     return preg_match('/^[0-9]+$/', $normalized) ? $normalized : '';
 }
 
-function tp_format_datetime(?string $value): string
+function tp_format_datetime(?string $value, bool $practiceTime = false): string
 {
     $value = trim((string)$value);
     if ($value === '') {
         return '—';
     }
     try {
-        return (new DateTimeImmutable($value))->format('d.m.Y H:i');
+        $date = new DateTimeImmutable($value);
+        if ($practiceTime) $date = $date->setTimezone(new DateTimeZone(TELEPRAXIS_DEFAULT_TIMEZONE));
+        return $date->format('d.m.Y H:i');
     } catch (Throwable $e) {
         return $value;
     }
@@ -502,6 +519,21 @@ function tp_entry_callback_phone_raw(array $entry): string
     return tp_payload_value(tp_payload($entry), ['telefon']);
 }
 
+// Nur eindeutige Rückrufnummern verknüpfen, niemals die ersatzweise angezeigte Anrufer-ID.
+function tp_callback_key(array $entry): string
+{
+    $raw = tp_entry_callback_phone_raw($entry);
+    if (!preg_match('/^\+?[\d ()\/.\x{00a0}-]+$/uD', $raw)) return '';
+    $number = preg_replace('/[^\d+]/', '', $raw);
+    if (!is_string($number)) return '';
+    if (preg_match('/^(?:\+|00)?49(0?[1-9]\d+)$/D', $number, $match)) {
+        $number = '0' . ltrim($match[1], '0');
+    } elseif (str_starts_with($number, '+')) {
+        $number = '00' . substr($number, 1);
+    }
+    return preg_match('/^(?:00)?[0-9]{5,15}$/D', $number) && trim($number, '0') !== '' ? $number : '';
+}
+
 function tp_entry_category_key(array $entry): string
 {
     $typ = tp_entry_typ($entry);
@@ -594,6 +626,7 @@ function tp_person_strings(array $payload): array
 
     return [
         'name_main' => $nameMain,
+        'name_extra' => in_array($singleName, [$nameMain, trim($firstName . ' ' . $lastName)], true) ? '' : $singleName,
         'birth_date' => $birthDate,
         'display' => $display,
         'copy' => $copy,
@@ -963,7 +996,7 @@ function tp_build_entry_view(array $entry, string $fileName): array
         'id' => (string)($entry['id'] ?? pathinfo($fileName, PATHINFO_FILENAME)),
         'file' => $fileName,
         'received_at' => (string)($entry['received_at'] ?? ''),
-        'received_at_display' => tp_format_datetime((string)($entry['received_at'] ?? '')),
+        'received_at_display' => tp_format_datetime((string)($entry['received_at'] ?? ''), true),
         'type' => tp_entry_typ($entry),
         'category_key' => $categoryKey,
         'category_label' => $anliegen === null ? tp_category_label($categoryKey) : 'Mehrere Anliegen',
@@ -973,6 +1006,7 @@ function tp_build_entry_view(array $entry, string $fileName): array
         'deleted' => (bool)$entry['app']['deleted'],
         'rufnummernaufloesung' => $entry['app']['rufnummernaufloesung'] ?? [],
         'person_name' => $person['name_main'],
+        'person_name_extra' => $person['name_extra'],
         'person_birth_date' => $person['birth_date'],
         'person_display' => $person['display'],
         'person_copy' => $person['copy'],
@@ -985,6 +1019,7 @@ function tp_build_entry_view(array $entry, string $fileName): array
         'sms_phone_display' => tp_normalize_phone($callbackPhoneRaw),
         'sms_phone_href' => tp_valid_tel_href($callbackPhoneRaw),
         'sms_phone_raw' => $callbackPhoneRaw,
+        'callback_key' => tp_callback_key($entry),
         'transmitted_phone_display' => tp_normalize_phone($transmittedPhoneRaw) !== '' ? tp_normalize_phone($transmittedPhoneRaw) : $transmittedPhoneRaw,
         'transmitted_phone_href' => tp_valid_tel_href($transmittedPhoneRaw),
         'transmitted_phone_raw' => $transmittedPhoneRaw,
@@ -1174,7 +1209,7 @@ function tp_collect_stats(array $entries): array
         if (isset($stats[$entry['status']])) {
             $stats[$entry['status']]++;
         }
-        if (!empty($entry['urgent'])) {
+        if (!empty($entry['urgent']) && $entry['status'] !== 'abgeschlossen') {
             $stats['urgent']++;
         }
     }
@@ -1384,6 +1419,57 @@ function tp_apply_status(array $entry, string $status, string $workplace, string
     return $entry;
 }
 
+// Die Liste der Anrufe existiert nur für diesen Klick. Erst alle Zustände unter
+// der gemeinsamen Inbox-Sperre prüfen, dann jede Datei separat aktualisieren.
+function tp_set_call_status(array $calls, string $mode, string $workplace, string $user): void
+{
+    if (count($calls) < 2 || !in_array($mode, ['open', 'reset', 'continue'], true)) {
+        throw new DomainException('Ungültige Anrufauswahl.');
+    }
+    $lock = tp_inbox_lock();
+    try {
+        $number = null;
+        $updates = [];
+        $owned = false;
+        $seen = [];
+        foreach ($calls as $call) {
+            $file = $call['file'] ?? null;
+            if (!is_string($file) || basename($file) !== $file || isset($seen[$file])) {
+                throw new DomainException('Ungültige Anrufauswahl.');
+            }
+            $seen[$file] = true;
+            $path = tp_inbox_file_path($file);
+            clearstatcache(true, $path);
+            $entry = !is_link($path) && is_file($path) ? tp_read_json_file($path) : null;
+            if ($entry === null) throw new DomainException('Ein Anruf ist nicht mehr verfügbar.');
+            $entry = tp_ensure_entry_app($entry);
+            $key = tp_callback_key($entry);
+            $number ??= $key;
+            $app = $entry['app'];
+            $mine = $app['status'] === 'in_bearbeitung' && $app['bearbeiter'] === $user;
+            $owned = $owned || $mine;
+            if ($key === '' || $key !== $number || $app['deleted'] || $app['status'] === 'abgeschlossen'
+                || ($call['status'] ?? '') !== $app['status'] || ($call['owner'] ?? '') !== $app['bearbeiter']) {
+                throw new DomainException('Die Anrufe haben sich inzwischen geändert. Bitte erneut prüfen.');
+            }
+            if ($mode !== 'open') tp_require_bearbeiter($entry, $user);
+            if ($mode === 'reset' ? $app['status'] !== 'neu' : !$mine) {
+                $updates[$path] = $entry;
+            }
+        }
+        if ($mode !== 'open' && !$owned) {
+            throw new DomainException('Die Anrufe sind nicht mehr in Ihrer Bearbeitung.');
+        }
+        $status = $mode === 'reset' ? 'neu' : 'in_bearbeitung';
+        foreach ($updates as $path => $entry) {
+            tp_write_entry_atomic($path, tp_apply_status($entry, $status, $workplace, $user));
+        }
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
 function tp_append_comment(array $entry, string $text, string $workplace, string $lastAction, string $user): array
 {
     $entry = tp_ensure_entry_app($entry);
@@ -1455,11 +1541,17 @@ function tp_handle_api(): void
     // Alte Clients können weiterhin workplace als Bearbeiter senden. Ein explizit
     // leeres Benutzerfeld der neuen App darf jedoch niemals den Platz übernehmen.
     $user = tp_sanitize_user((string)($_POST['benutzer'] ?? $workplace));
-    if ($user === '' && in_array($action, ['set_status', 'set_anliegen', 'toggle_urgent', 'soft_delete', 'add_comment', 'send_sms', 'restore', 'purge'], true)) {
+    if ($user === '' && in_array($action, ['set_call_status', 'set_status', 'set_anliegen', 'toggle_urgent', 'soft_delete', 'add_comment', 'send_sms', 'restore', 'purge'], true)) {
         tp_json_response(['ok' => false, 'error' => 'Bitte zuerst einen Benutzer eintragen.'], 400);
     }
 
     try {
+        if ($action === 'set_call_status') {
+            $calls = json_decode((string)($_POST['calls'] ?? ''), true);
+            tp_set_call_status(is_array($calls) ? $calls : [], (string)($_POST['mode'] ?? ''), $workplace, $user);
+            tp_json_response(['ok' => true, 'csrf' => tp_get_csrf_token()]);
+        }
+
         if ($action === 'set_status') {
             $status = (string)($_POST['status'] ?? '');
             if (!in_array($status, ['neu', 'in_bearbeitung', 'abgeschlossen'], true)) {
@@ -1692,7 +1784,6 @@ if (!is_link($practiceConfig) && is_readable($practiceConfig) && !str_starts_wit
 }
 $initialWorkplace = tp_sanitize_workplace((string)($_GET['arbeitsplatz'] ?? ''));
 $initialUser = tp_sanitize_user((string)($_GET['benutzer'] ?? ''));
-$identityFromUrl = array_key_exists('arbeitsplatz', $_GET) || array_key_exists('benutzer', $_GET);
 $csrfToken = tp_get_csrf_token();
 $adminEnabled = tp_is_admin_enabled();
 $isAdmin = tp_is_admin();
@@ -1739,13 +1830,15 @@ $isAdmin = tp_is_admin();
             border-bottom: 1px solid var(--panel-border);
         }
         .topbar:has(.menu-panel:not([hidden])) { z-index: 40; }
+        .topbar.incomplete { background: #ffdaaa; border-bottom-color: #e7aa5d; }
+        .topbar.incomplete .topbar-title-meta { color: #704111; }
         .topbar-row {
             display: flex;
             align-items: center;
             gap: 12px;
             padding: 10px 14px;
             min-width: 0;
-            flex-wrap: nowrap;
+            flex-wrap: wrap;
         }
         .topbar-title {
             display: inline-flex;
@@ -1773,13 +1866,12 @@ $isAdmin = tp_is_admin();
             min-width: 0;
         }
         .topbar-summary {
-            flex: 1 1 auto;
+            flex: 1 1 0;
             min-width: 0;
             display: flex;
             align-items: center;
-            justify-content: center;
-            gap: 8px;
-            overflow: hidden;
+            flex-wrap: wrap;
+            gap: 6px;
             white-space: nowrap;
         }
         .summary-chip {
@@ -1795,8 +1887,33 @@ $isAdmin = tp_is_admin();
             flex: 0 0 auto;
             white-space: nowrap;
         }
+        .topbar-summary .summary-chip { max-width: 100%; color: var(--text); }
+        .summary-chip svg {
+            flex: none; width: 1.1em; height: 1.1em; fill: none; stroke: currentColor;
+            stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+        }
+        .topbar-summary .summary-chip strong {
+            color: inherit; font-variant-numeric: tabular-nums; min-width: calc(3ch + 1px); text-align: right;
+        }
+        .topbar-summary .identity-chip strong {
+            min-width: 0; max-width: 14ch; overflow: hidden; text-overflow: ellipsis;
+        }
+        .topbar-summary .is-set { background: #d3f3dc; border-color: #8dcea1; color: #104c2b; }
+        .topbar-summary .is-alert { background: #ffd5d5; border-color: #ef9696; color: #8b161b; }
+        .topbar-summary [data-summary-key="heute"] strong { min-width: calc(4ch + 1px); font-weight: 700; }
+        .topbar-summary [data-level] { color: #000; border-color: rgba(0,0,0,.14); }
+        .topbar-summary [data-level="1"] { background: #E0F7FA; }
+        .topbar-summary [data-level="2"] { background: #80DEEA; }
+        .topbar-summary [data-level="3"] { background: #81D4FA; }
+        .topbar-summary [data-level="4"] { background: #64B5F6; }
+        .topbar-summary [data-level="5"] { background: #2196F3; }
+        .topbar-summary [data-level="6"] { background: #1565C0; color: #fff; }
+        .topbar-summary [data-level="7"] { background: #3949AB; color: #fff; }
+        .topbar-summary [data-level="8"] { background: #000; color: #fff; }
         .telephony-panel { padding: 0 14px 6px; container-type:inline-size; }
         .telephony-panel summary { cursor: pointer; color: var(--muted); font-size: 0.84rem; width: fit-content; }
+        .telephony-panel summary:has(#extensions-pinned:checked) { cursor: default; }
+        #extensions-pinned { width: 14px; height: 14px; margin: 0 0 0 6px; vertical-align: middle; cursor: pointer; }
         .telephony-extensions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
         .telephony-extension {
             position:relative; flex:0 1 11rem; min-width:0; max-width:100%;
@@ -1865,7 +1982,7 @@ $isAdmin = tp_is_admin();
         .header-line.header-matches { align-items:baseline; flex-wrap:wrap; }
         .header-matches > div { min-width:0; max-width:100%; }
         .header-matches > div:empty { display:none; }
-        .header-matches > .phone-link { flex:none; margin-left:auto; }
+        .header-matches > :is(.phone-actions, .phone-link) { flex:none; margin-left:auto; }
         .patient-result { min-width:0; }
         .patient-hits { display:flex; flex-wrap:wrap; gap:4px; }
         .patient-hits + .patient-hits { margin-top:4px; }
@@ -1984,10 +2101,25 @@ $isAdmin = tp_is_admin();
             font-weight: 600;
             color: var(--text);
         }
-        .place-setup-row { flex: 0 0 auto; min-width: 0; }
+        .place-setup-row { order: 2; flex: 0 0 100%; min-width: 0; }
         .menu-place-input-line label { width: 65px; flex: 0 0 65px; }
-        .phone-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-        .phone-actions .btn-record { padding: 2px 7px; font-size: 0.75rem; border-radius: 6px; text-decoration: none; flex: 0 0 auto; }
+        .phone-actions, .call-line .call-number {
+            display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; vertical-align: middle;
+        }
+        .phone-actions > :is(.phone-link, .transmitted-link) { min-width: 0; }
+        .phone-copy {
+            display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px;
+            border: 1px solid #c5d0dc; border-radius: 6px; padding: 0; cursor: pointer;
+            color: #43576b; background: var(--panel);
+        }
+        .phone-copy:hover { background: #e6effc; border-color: #8ca5c3; }
+        .phone-copy svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linejoin: round; }
+        .phone-copy.is-copied { background: #e3f7e9; border-color: #8dcea1; color: #087538; }
+        .phone-copy.is-copied svg { display: none; }
+        .phone-copy.is-copied::after {
+            content: ''; width: 6px; height: 11px; border: solid currentColor; border-width: 0 2px 2px 0;
+            transform: translateY(-1px) rotate(45deg);
+        }
         button.phone-link, button.transmitted-link { border: 0; background: none; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
         .table-phone { margin-top: 5px; font-size: 0.85rem; }
         .recordings-block { padding: 9px 11px; min-width: 0; }
@@ -2260,6 +2392,50 @@ $isAdmin = tp_is_admin();
         .card.status-in_bearbeitung { background: var(--yellow-bg); }
         .card.status-abgeschlossen, .card.status-trash { background: var(--gray-bg); }
         .card.urgent { border: 2px solid var(--red); }
+        .call-group {
+            flex: 0 0 auto;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 10px;
+            padding: 10px;
+            background: #eaf3ff;
+            border: 2px solid #89b3df;
+            border-radius: var(--radius);
+        }
+        .call-group.urgent { border-color: var(--red); }
+        .call-group .card { padding: 12px; box-shadow: none; }
+        .call-index { font-size: .82rem; font-weight: 700; color: #174979; white-space: nowrap; }
+        .call-name-extra { font-size: .9rem; overflow-wrap: anywhere; }
+        .middle-grid .card.call-summary .body-preview { min-height: 0; }
+        .call-group-head, .call-badges, .call-new {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            align-items: center;
+        }
+        .call-group-head { justify-content: space-between; padding: 2px; color: #174979; }
+        .call-group .name-line { flex-wrap: wrap; }
+        .call-group .name-main { white-space: normal; overflow-wrap: anywhere; }
+        .call-badge, .call-warning, .call-new {
+            border: 1px solid #a2c6e7;
+            background: #e2efff;
+            color: #104e8a;
+            border-radius: 12px;
+            padding: 5px 9px;
+            font-size: .85rem;
+            font-weight: 700;
+        }
+        button.call-badge { cursor: pointer; }
+        button.call-badge:hover { background: #cce3fe; }
+        .call-warning { background: #fff3cf; color: #774100; border-color: #e6bb57; }
+        .call-new { justify-content: space-between; }
+        .call-new .btn { padding: 4px 8px; }
+        #call-notice { background: #125a9e; color: white; }
+        .call-preview { padding-top: 10px; border-top: 1px solid var(--panel-border); overflow-wrap: anywhere; }
+        .call-preview + .call-preview, .item-table .call-badges { margin-top: 8px; }
+        .call-preview p { margin: 5px 0; white-space: pre-wrap; }
+        .call-preview small { display: block; color: var(--muted); }
+        .call-preview .urgent-mark { margin-right: 5px; }
         .middle-grid { align-items: start; }
         .middle-grid .card { min-height: 320px; height: auto; overflow: visible; }
         .middle-grid .card:focus { outline: 3px solid #185eac; outline-offset: -3px; }
@@ -2425,6 +2601,8 @@ $isAdmin = tp_is_admin();
             padding: 10px 12px;
         }
         .detail-block h4 { margin: 0 0 8px 0; font-size: 0.92rem; }
+        .item-table .table-preview + .detail-block { margin-top: 8px; }
+        .comments-list .comment-meta { overflow-wrap: anywhere; }
         .detail-block p {
             margin: 8px 0 0 0;
             white-space: pre-wrap;
@@ -2550,22 +2728,23 @@ $isAdmin = tp_is_admin();
             .summary-chip { padding: 5px 8px; font-size: 0.78rem; }
             .menu-panel { width: min(340px, calc(100vw - 16px)); }
         }
-        @media (max-width: 1500px) {
-            .topbar-row { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto; }
-            .topbar-title { grid-column: 1; grid-row: 1; }
-            .topbar-summary { grid-column: 2; grid-row: 1; }
-            .topbar-row > .summary-toggle-chip { grid-column: 3; grid-row: 1; }
-            .menu-shell { grid-column: 4; grid-row: 1; }
-            .place-setup-row { grid-column: 1 / -1; grid-row: 2; }
-            .place-setup-inner { justify-content: flex-start; }
+        @media (min-width: 1351px) and (max-width: 1750px) {
+            .topbar-title { flex-direction: column; gap: 2px; }
+            .topbar-title-meta { font-size: .73rem; }
+            .summary-chip { padding: 5px 8px; font-size: .79rem; }
+        }
+        @media (max-width: 1350px) {
+            .topbar-summary { order: 1; flex-basis: 100%; }
+            .topbar-row > .summary-toggle-chip { margin-left: auto; }
+            .menu-shell { margin-left: 0; }
             .place-setup-inner :is(input[type="text"],select) { flex: 0 1 180px; }
         }
         @media (max-width: 580px) {
-            .topbar-row { grid-template-columns: auto minmax(0, 1fr) auto; }
-            .menu-shell { grid-column: 3; }
+            .menu-shell { margin-left: auto; }
             .topbar-row > .summary-toggle-chip { display: none; }
-            .topbar-title { max-width: 100%; }
-            .topbar-title-meta { font-size: 0.75rem; }
+            .topbar-title-meta { display: none; }
+            .topbar-summary { gap: 4px; }
+            .summary-chip { padding: 4px 6px; gap: 3px; font-size: .75rem; }
             .place-setup-inner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
             .place-setup-inner :is(input[type="text"],select) { width: 100%; min-width: 0; }
             .place-setup-inner label { grid-column: 1; }
@@ -2590,19 +2769,41 @@ $isAdmin = tp_is_admin();
         </div>
     </form>
 </dialog>
-<div class="topbar">
+<div class="topbar<?= $initialWorkplace === '' || $initialUser === '' ? ' incomplete' : '' ?>">
     <div class="topbar-row">
         <div class="topbar-title"><span class="topbar-title-app"><?= tp_h(TELEPRAXIS_APP_NAME) ?></span><span class="topbar-title-meta">v<?= tp_h(TELEPRAXIS_APP_VERSION) ?> von Dr. Thomas Kienzle</span></div>
         <div class="place-setup-row" id="place-setup-row" hidden>
             <div class="place-setup-inner">
-                <label for="user-input-setup">Benutzer</label>
-                <input type="text" id="user-input-setup" value="<?= tp_h($initialUser) ?>" maxlength="<?= TELEPRAXIS_USER_MAXLEN ?>" placeholder="z.B. Julia" autocomplete="off">
                 <label for="workplace-input-setup">Telefon</label>
                 <input type="text" id="workplace-input-setup" value="<?= tp_h($initialWorkplace) ?>" maxlength="<?= TELEPRAXIS_WORKPLACE_MAXLEN ?>" placeholder="z. B. 203" autocomplete="off">
+                <label for="user-input-setup">Benutzer</label>
+                <input type="text" id="user-input-setup" value="<?= tp_h($initialUser) ?>" maxlength="<?= TELEPRAXIS_USER_MAXLEN ?>" placeholder="z.B. Julia" autocomplete="off">
                 <button class="btn btn-primary" id="save-workplace-btn-setup" type="button">Speichern</button>
             </div>
         </div>
-        <div class="topbar-summary" id="header-summary"></div>
+        <div class="topbar-summary" id="header-summary">
+            <span class="summary-chip identity-chip" data-summary-key="platz">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h3l2 5-2.5 2a15 15 0 0 0 6.5 6.5l2-2.5 5 2v3a2 2 0 0 1-2 2A18 18 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg>
+                <span>Telefon:</span> <strong>—</strong></span>
+            <span class="summary-chip identity-chip" data-summary-key="benutzer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg>
+                <span>Benutzer:</span> <strong>—</strong></span>
+            <span class="summary-chip telephony-counter" data-summary-key="heute">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M8 16l3 2 5-5"/></svg>
+                <span>Anrufe heute:</span> <strong>—</strong></span>
+            <span class="summary-chip" data-summary-key="neu">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13 6 4h12l3 9v7H3Zm0 0h5l2 3h4l2-3h5"/></svg>
+                <span>Neu:</span> <strong>—</strong></span>
+            <span class="summary-chip" data-summary-key="dringend">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v5m0 3v.1"/></svg>
+                <span>Dringend:</span> <strong>—</strong></span>
+            <span class="summary-chip telephony-counter" data-summary-key="ivr">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 3a4 4 0 0 1 0 8m2 3a5 5 0 0 1 4 5v2"/></svg>
+                <span>Aktuelle Anrufer:</span> <strong>—</strong></span>
+            <span class="summary-chip telephony-counter" data-summary-key="warte">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span>Warteschleife:</span> <strong>—</strong></span>
+        </div>
         <label class="summary-chip summary-toggle-chip" id="completed-toggle-chip"><span>Abgeschlossen anzeigen</span><input type="checkbox" id="completed-toggle-top" checked></label>
         <div class="menu-shell">
             <button class="hamburger-btn" id="menu-toggle-btn" type="button" aria-expanded="false" aria-controls="header-menu" aria-label="Menü öffnen">☰</button>
@@ -2659,7 +2860,8 @@ $isAdmin = tp_is_admin();
     </div>
     <div class="telephony-calls" id="telephony-calls"></div>
     <details class="telephony-panel" id="telephony-panel" hidden>
-        <summary>Nebenstellen</summary>
+        <summary>Nebenstellen<input type="checkbox" id="extensions-pinned" title="Dauerhaft offen"
+            aria-label="Nebenstellen dauerhaft offen halten" autocomplete="off"></summary>
         <div class="telephony-extensions" data-nst-list></div><small data-shortcut-help></small>
     </details>
 </div>
@@ -2677,6 +2879,7 @@ $isAdmin = tp_is_admin();
                     <h2 class="column-title"><button type="button" class="area-open">In Bearbeitung</button></h2>
                     <div class="column-count" id="count-left">0</div>
                 </div>
+                <div aria-live="polite"><button type="button" class="call-badge" id="call-notice" hidden></button></div>
             </div>
             <div class="column-body" id="left-column"></div>
         </section>
@@ -2753,7 +2956,9 @@ $isAdmin = tp_is_admin();
     let patientIntegration = t2medEnabled && localStorage.getItem('kienzlefon_t2med_patient_enabled') !== '0';
     let telephony = null;
     const t2medBaseUrl = <?= json_encode(TELEPRAXIS_T2MED_BASE_URL, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-    const identityFromUrl = <?= $identityFromUrl ? 'true' : 'false' ?>;
+    const userFromUrl = <?= array_key_exists('benutzer', $_GET) ? 'true' : 'false' ?>;
+    const workplaceFromUrl = <?= array_key_exists('arbeitsplatz', $_GET) ? 'true' : 'false' ?>;
+    const bookmarkUserKey = 'telepraxis_bookmark_user:' + location.pathname;
     const userMaxLength = <?= (int)TELEPRAXIS_USER_MAXLEN ?>;
     const workplaceMaxLength = <?= (int)TELEPRAXIS_WORKPLACE_MAXLEN ?>;
     let activeIdentity = {user: '', workplace: ''};
@@ -2766,6 +2971,10 @@ $isAdmin = tp_is_admin();
     const recordingPlayers = new Map();
     let initialized = false;
     let lastEntries = [];
+    let openItems = [];
+    const groupsByFile = new Map();
+    const expandedCalls = new Set();
+    const newMessages = new Set();
     let latestRefresh = 0;
     let refreshInProgress = false;
     let lastBookmarkUrl = '';
@@ -2812,12 +3021,11 @@ $isAdmin = tp_is_admin();
         adminLogoutBtn: document.getElementById('admin-logout-btn'),
         adminPassword: document.getElementById('admin-password'),
         menuToggleBtn: document.getElementById('menu-toggle-btn'),
-        topbarRow: document.querySelector('.topbar-row'),
-        titleMeta: document.querySelector('.topbar-title-meta'),
+        topbar: document.querySelector('.topbar'),
         completedToggleTop: document.getElementById('completed-toggle-top'),
-        completedToggleChip: document.getElementById('completed-toggle-chip'),
         headerMenu: document.getElementById('header-menu'),
-        headerSummary: document.getElementById('header-summary'),
+        chips: Object.fromEntries([...document.querySelectorAll('#header-summary [data-summary-key]')]
+            .map(chip => [chip.dataset.summaryKey, chip])),
         menuStats: document.getElementById('menu-stats'),
         placeSetupRow: document.getElementById('place-setup-row'),
         columns: document.getElementById('columns'),
@@ -2936,20 +3144,6 @@ $isAdmin = tp_is_admin();
         els.menuToggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     }
 
-    function updateHeaderSummaryVisibility() {
-        const container = els.headerSummary;
-        const row = els.topbarRow;
-        if (!container || !row) return;
-        const chips = Array.from(container.children);
-        const optional = [els.titleMeta, ...chips.reverse(), els.completedToggleChip];
-        for (const item of optional) item.hidden = false;
-        for (const item of optional) {
-            if (row.scrollWidth <= row.clientWidth && container.scrollWidth <= container.clientWidth
-                && els.titleMeta.scrollWidth <= els.titleMeta.clientWidth) break;
-            item.hidden = true;
-        }
-    }
-
     function setDocumentTitle(entries) {
         const neu = (entries || []).filter(entry => entry && !entry.deleted && entry.status === 'neu').length;
         const title = `Neu: ${neu} – ${appName} v${appVersion}`;
@@ -2987,15 +3181,54 @@ $isAdmin = tp_is_admin();
         }
     }
 
+    function setupExtensionPin(panel) {
+        const summary = panel.querySelector('summary');
+        const pin = document.getElementById('extensions-pinned');
+        const key = 'kienzlefon_extensions_pinned:' + location.pathname;
+        pin.checked = localStorage.getItem(key) === '1';
+        if (pin.checked) panel.open = true;
+        pin.addEventListener('change', () => {
+            if (pin.checked) panel.open = true;
+            localStorage.setItem(key, pin.checked ? '1' : '0');
+        });
+        summary.addEventListener('click', event => {
+            if (pin.checked && event.target !== pin) event.preventDefault();
+        });
+        panel.addEventListener('toggle', () => {
+            if (pin.checked && !panel.open) panel.open = true;
+        });
+
+        // Vor dem normalen Telefonie-Handler abfangen, damit T bei fixierter
+        // Liste nur die Tastaturwahl umschaltet, ohne die Liste einzuklappen.
+        document.addEventListener('keydown', event => {
+            if (!pin.checked || panel.hidden || event.key.toUpperCase() !== 'T' || event.defaultPrevented
+                || event.repeat || event.isComposing || event.altKey || event.metaKey || event.ctrlKey
+                || telephony.sheet.el.open || (event.target !== pin && event.target.closest?.(
+                    'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],dialog[open]'))) return;
+            event.preventDefault();
+            telephony.shortcuts = !telephony.shortcuts && telephony.workplaceActions && telephony.deskReady()
+                && telephony.overview?.extensions.length ? telephony.overview.extensions.map(ext => ext.id) : null;
+            telephony.shortcutPage = 0;
+            summary.focus({preventScroll:true});
+            telephony.paint();
+        });
+    }
+
     function loadLocalSettings() {
-        // Ein Teil-Bookmark ist eine bewusste Vorgabe: fehlende Felder bleiben leer.
-        // Der alte Schlüssel telepraxis_workplace enthielt oft einen Personennamen;
-        // ihn niemals stillschweigend als neue Middleware-client_id übernehmen.
-        if (!identityFromUrl) {
-            setUserInputs(sanitizeUserValue(localStorage.getItem('telepraxis_user') ?? localStorage.getItem('telepraxis_workplace') ?? ''));
+        // Nur ein expliziter Benutzerparameter (auch benutzer=) ersetzt den Namen.
+        // Benutzervorgaben aus Links bleiben auf diesen Tab und diese App beschränkt.
+        if (!userFromUrl) {
+            const tabUser = workplaceFromUrl ? sessionStorage.getItem(bookmarkUserKey) : null;
+            setUserInputs(sanitizeUserValue(tabUser ?? localStorage.getItem('telepraxis_user')
+                ?? localStorage.getItem('telepraxis_workplace') ?? ''));
+        }
+        if (!userFromUrl && !workplaceFromUrl) {
+            // Der alte Schlüssel telepraxis_workplace enthielt oft einen Personennamen, keine client_id.
             setWorkplaceInputs(sanitizeWorkplaceValue(localStorage.getItem('telepraxis_client_id') || ''));
+            sessionStorage.removeItem(bookmarkUserKey);
         }
         applyIdentityDraft();
+        if (userFromUrl) sessionStorage.setItem(bookmarkUserKey, currentUser());
         const soundEnabled = localStorage.getItem('telepraxis_sound_enabled');
         els.soundToggle.checked = soundEnabled === null ? true : soundEnabled === '1';
         const showCompleted = localStorage.getItem('telepraxis_show_completed');
@@ -3021,10 +3254,9 @@ $isAdmin = tp_is_admin();
     async function saveWorkplace() {
         const previous = currentWorkplace();
         const managed = telephony?.version === 2;
-        const changingUser = telephony?.directory && currentUser() !== draftIdentity().user;
-        const requested = phoneDraft ?? (changingUser ? '' : previous);
-        if (managed && (requested !== previous || (changingUser && requested))) {
-            if (!await telephony.selectPhone(requested)) {
+        // Nur eine ausdrückliche Telefonwahl ändert die Zuordnung. '' bedeutet Abwählen.
+        if (managed && phoneDraft !== null && phoneDraft !== previous) {
+            if (!await telephony.selectPhone(phoneDraft)) {
                 phoneDraft = null;
                 showPhoneChoices();
                 return;
@@ -3035,6 +3267,7 @@ $isAdmin = tp_is_admin();
         setUserInputs(currentUser());
         setWorkplaceInputs(currentWorkplace());
         localStorage.setItem('telepraxis_user', currentUser());
+        sessionStorage.removeItem(bookmarkUserKey);
         if (!managed) localStorage.setItem('telepraxis_client_id', currentWorkplace());
         if (!managed && previous !== currentWorkplace()) telephony?.restart();
         hideBookmarkOpen();
@@ -3133,16 +3366,85 @@ $isAdmin = tp_is_admin();
         });
     }
 
+    function byCallTime(a, b) {
+        return (Date.parse(a.received_at) || 0) - (Date.parse(b.received_at) || 0)
+            || a.file.localeCompare(b.file);
+    }
+
+    function callOwners(calls) {
+        return [...new Set(calls.filter(call => call.status === 'in_bearbeitung' && call.last_user)
+            .map(call => call.last_user))];
+    }
+
+    function isMyWork(item) {
+        const user = currentUser();
+        return user !== '' && item.status === 'in_bearbeitung'
+            && (item.owners ? item.owners.includes(user) : item.last_user === user);
+    }
+
+    // Nur die Anzeige gruppieren. Jede Aktion verweist weiter auf die Originaldatei.
+    function groupOpenCalls(entries, previous) {
+        const buckets = new Map();
+        const old = new Map(previous.map(call => [call.file, call]));
+        const activeKeys = new Set();
+        groupsByFile.clear();
+        for (const call of entries) {
+            if (call.deleted || !['neu', 'in_bearbeitung'].includes(call.status)) continue;
+            const key = call.callback_key || 'file:' + call.file;
+            if (!buckets.has(key)) buckets.set(key, []);
+            buckets.get(key).push(call);
+        }
+        const items = [];
+        const workingFiles = new Set();
+        for (const calls of buckets.values()) {
+            calls.sort(byCallTime);
+            let item = calls[0];
+            if (calls.length > 1) {
+                const owners = callOwners(calls);
+                // Bei gleicher Eingangszeit den noch neuen Anruf in der Vorschau zeigen.
+                const latest = calls[calls.length - 1];
+                const primary = calls.find(call => call.urgent)
+                    || calls.find(call => call.status === 'neu' && call.received_at === latest.received_at)
+                    || latest;
+                item = {...primary, calls, owners};
+                if (calls.some(call => call.status === 'in_bearbeitung')) {
+                    item.status = 'in_bearbeitung';
+                    item.last_user = owners.join(', ');
+                }
+                activeKeys.add(item.callback_key);
+                for (const call of calls) groupsByFile.set(call.file, item);
+                // Die Auswahl folgt der Gruppe, auch wenn ein anderer Anruf dringend wird.
+                if (calls.some(call => selected.middle.has(call.file))) selected.middle.add(item.file);
+            }
+            items.push(item);
+            if (!isMyWork(item)) continue;
+            for (const call of calls) {
+                workingFiles.add(call.file);
+                const prior = old.get(call.file);
+                if (call.status === 'neu' && (!prior || prior.deleted || prior.status === 'abgeschlossen')) {
+                    newMessages.add(call.file);
+                }
+                if (prior && call.comments?.some(c => c.kind === 'sms_received'
+                    && !prior.comments?.some(p => p.sms_received_key === c.sms_received_key))) {
+                    newMessages.add(call.file);
+                }
+            }
+        }
+        for (const file of newMessages) if (!workingFiles.has(file)) newMessages.delete(file);
+        for (const key of expandedCalls) if (!activeKeys.has(key)) expandedCalls.delete(key);
+        return items;
+    }
+
     function sortMiddle(a, b) {
         if (!!a.urgent !== !!b.urgent) return a.urgent ? -1 : 1;
+        if (!a.urgent && a.status !== b.status) return a.status === 'neu' ? -1 : 1;
         if (Number(a.category_order) !== Number(b.category_order)) return Number(a.category_order) - Number(b.category_order);
         return String(b.received_at || '').localeCompare(String(a.received_at || ''));
     }
 
     function sortLeft(a, b) {
         if (!!a.urgent !== !!b.urgent) return a.urgent ? -1 : 1;
-        if (Number(a.category_order) !== Number(b.category_order)) return Number(a.category_order) - Number(b.category_order);
-        return String(b.last_updated_at || '').localeCompare(String(a.last_updated_at || ''));
+        return byCallTime(a.calls?.[0] || a, b.calls?.[0] || b);
     }
 
     function sortRight(a, b) {
@@ -3155,9 +3457,8 @@ $isAdmin = tp_is_admin();
     }
 
     function areaEntries(area) {
-        const user = currentUser();
         if (area === 'middle') {
-            return lastEntries.filter(entry => !entry.deleted && (entry.status === 'neu' || (entry.status === 'in_bearbeitung' && (user === '' || entry.last_user !== user)))).sort(sortMiddle);
+            return openItems.filter(item => !isMyWork(item)).sort(sortMiddle);
         }
         if (area === 'right') {
             return lastEntries.filter(entry => !entry.deleted && entry.status === 'abgeschlossen').sort(sortRight);
@@ -3295,9 +3596,20 @@ $isAdmin = tp_is_admin();
         }
     }
 
+    function phoneCopyButton(number) {
+        return `<button type="button" class="phone-copy" data-copy-phone="${escapeHtml(number)}" title="Nummer kopieren" aria-label="Nummer kopieren">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></svg>
+        </button>`;
+    }
+
     function createPhoneActions(display, telHref, rawPhone, cssClass = 'phone-link') {
         const label = `<span class="phone-digits">${escapeHtml(display || '—')}</span>`;
         if (!telHref) return `<span class="${cssClass}">${label}</span>`;
+        const link = createPhoneLink(display, telHref, rawPhone, cssClass, label);
+        return `<span class="phone-actions">${link}${phoneCopyButton(telHref)}</span>`;
+    }
+
+    function createPhoneLink(display, telHref, rawPhone, cssClass, label) {
         if (pairedTelephony && !workplaceActions) return `<span class="${cssClass}">${label}</span>`;
         if (!t2medEnabled) return `<a class="${cssClass}" href="tel:${escapeHtml(telHref)}">${label}</a>`;
         const callUrl = t2medUrl('waehlen', rawPhone);
@@ -3316,11 +3628,13 @@ $isAdmin = tp_is_admin();
 
         function positionPhoneTooltip() {
             const digits = tooltipPhone?.querySelector('.phone-digits');
-            if (!digits?.isConnected || digits.scrollWidth <= digits.clientWidth) {
+            const callable = tooltipPhone?.matches('a[href], button[data-workplace-dial]:enabled');
+            const clipped = digits && digits.scrollWidth > digits.clientWidth;
+            if (!digits?.isConnected || (!clipped && !callable)) {
                 phoneTooltip.hidden = true;
                 return;
             }
-            phoneTooltip.textContent = digits.textContent;
+            phoneTooltip.textContent = [clipped && digits.textContent, callable && 'Nummer anrufen'].filter(Boolean).join(' · ');
             phoneTooltip.hidden = false;
             const rect = digits.getBoundingClientRect();
             const left = Math.min(rect.right - phoneTooltip.offsetWidth, document.documentElement.clientWidth - phoneTooltip.offsetWidth - 4);
@@ -3383,7 +3697,7 @@ $isAdmin = tp_is_admin();
         return labels.length > 1 ? `<span class="anliegen-tags">${tags}</span>` : tags;
     }
 
-    function createHeader(entry) {
+    function createHeader(entry, grouped = false) {
         const nameLine = entry.person_display
             ? `
                 <div class="header-line name-line name-line-left">
@@ -3392,9 +3706,10 @@ $isAdmin = tp_is_admin();
                     </button>
                     ${entry.person_birth_date ? `<span class="name-birth" data-copy-birth="${escapeHtml(entry.person_birth_date)}" title="${escapeHtml(entry.person_birth_date)}">${escapeHtml(entry.person_birth_date)}</span>` : ''}
                 </div>`
-            : '';
+            : `<div class="header-line name-line"><strong>Kein Name angegeben</strong>${entry.person_birth_date ? `<span class="name-birth" data-copy-birth="${escapeHtml(entry.person_birth_date)}">${escapeHtml(entry.person_birth_date)}</span>` : ''}</div>`;
 
-        const phoneNode = createPhoneActions(entry.telephone_display, entry.telephone_href, entry.telephone_raw);
+        const phoneNode = grouped ? '' : createPhoneActions(entry.telephone_display, entry.telephone_href, entry.telephone_raw);
+        const matches = patientMatches(entry);
 
         const urgentNode = entry.urgent ? '<span class="urgent-mark">!</span>' : '';
         const workplaceNode = (entry.status === 'in_bearbeitung' && entry.last_user)
@@ -3404,10 +3719,11 @@ $isAdmin = tp_is_admin();
         return `
             <div class="card-header-box">
                 ${nameLine}
-                <div class="header-line header-matches">
-                    <div>${patientMatches(entry)}</div>
+                ${entry.person_name_extra ? `<div class="call-name-extra">Weitere Namensangabe · ${escapeHtml(entry.person_name_extra)}</div>` : ''}
+                ${matches || phoneNode ? `<div class="header-line header-matches">
+                    <div>${matches}</div>
                     ${phoneNode}
-                </div>
+                </div>` : ''}
                 <div class="header-line">
                     <div class="header-left">
                         ${urgentNode}
@@ -3449,8 +3765,9 @@ $isAdmin = tp_is_admin();
     }
 
     function createReceivedSmsHistory(entry) {
-        return Array.isArray(entry.comments) && entry.comments.some(comment => comment.kind === 'sms_received')
-            ? createCommentItems(entry) : '';
+        // Nur im Papierkorb bleibt der Verlauf auf Vorgänge mit eingegangener SMS beschränkt.
+        if (entry.deleted && !entry.comments?.some(comment => comment?.kind === 'sms_received')) return '';
+        return createCommentItems(entry);
     }
 
     async function smsApi(body) {
@@ -3687,12 +4004,12 @@ $isAdmin = tp_is_admin();
             ${createSmsEditor(entry)}`;
     }
 
-    function createCardActions(entry, area) {
+    function createCardActions(entry, area, grouped = false) {
         const file = escapeHtml(entry.file);
         if (area === 'middle') {
             return `
                 <div class="actions">
-                    <button class="btn btn-primary" data-action="set_status" data-status="in_bearbeitung" data-file="${file}">Bearbeitung</button>
+                    <button class="btn btn-primary" data-action="set_status" data-status="in_bearbeitung" data-file="${file}">${entry.calls ? 'Alle bearbeiten' : 'Bearbeitung'}</button>
                     <button class="btn ${entry.urgent ? 'btn-danger' : ''}" data-action="toggle_urgent" data-file="${file}">Dringend</button>
                 </div>`;
         }
@@ -3703,12 +4020,12 @@ $isAdmin = tp_is_admin();
             return `
                 <div class="actions">
                     <button class="btn btn-primary" data-action="set_status" data-status="abgeschlossen" data-file="${file}"${entry.anliegen && !entry.anliegen.complete ? ' disabled title="Bitte zuerst alle Teilanliegen erledigen."' : ''}>Fertig</button>
-                    <button class="btn" data-action="set_status" data-status="neu" data-file="${file}">Zurücksetzen</button>
+                    ${grouped ? '' : `<button class="btn" data-action="set_status" data-status="neu" data-file="${file}">Zurücksetzen</button>`}
                     <button class="btn ${entry.urgent ? 'btn-danger' : ''}" data-action="toggle_urgent" data-file="${file}">Dringend</button>
                     <button class="btn" type="button" data-toggle-comment="${file}">Kommentar</button>
                     ${smsButton}
-                    <button class="btn btn-icon" type="button" title="Drucken" data-print-card="${file}">🖨</button>
-                    <button class="btn btn-icon" type="button" title="Karte in die Zwischenablage" data-copy-card="${file}">📋</button>
+                    ${grouped ? '' : `<button class="btn btn-icon" type="button" title="Drucken" data-print-card="${file}">🖨</button>
+                    <button class="btn btn-icon" type="button" title="Karte in die Zwischenablage" data-copy-card="${file}">📋</button>`}
                 </div>`;
         }
         if (area === 'right') {
@@ -3744,8 +4061,72 @@ $isAdmin = tp_is_admin();
         </div>`).join('')}</div>`;
     }
 
-    function createCard(entry, area) {
+    function nameWarning(calls) {
+        const names = new Set(calls.map(call => (call.person_name || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('de')));
+        const dates = new Set(calls.map(call => call.person_birth_date).filter(Boolean));
+        const warning = names.size > 1 || calls.some(call => call.person_name_extra)
+            ? 'Unterschiedliche Patientennamen' : dates.size > 1 ? 'Unterschiedliche Geburtsdaten' : '';
+        return warning ? `<span class="call-warning">⚠ ${warning}</span>` : '';
+    }
+
+    function callBadges(item) {
+        const expanded = expandedCalls.has(item.callback_key);
+        return `<div class="call-badges">
+            <button type="button" class="call-badge" data-expand-calls="${escapeHtml(item.callback_key)}" aria-expanded="${expanded}" title="Weitere Anrufe ein- oder ausblenden">🔗 ${item.calls.length} Anrufe ${expanded ? '▴' : '▾'}</button>
+            ${nameWarning(item.calls)}
+        </div>`;
+    }
+
+    function callPreviews(item) {
+        const expanded = expandedCalls.has(item.callback_key);
+        const others = item.calls.filter(call => call.file !== item.file);
+        return others.map(call => {
+            const comments = createReceivedSmsHistory(call);
+            if (!expanded && !comments) return '';
+            return `<div class="call-preview" data-preview-file="${escapeHtml(call.file)}">
+                ${call.urgent ? '<span class="urgent-mark">!</span>' : ''}<strong>${escapeHtml(call.person_name || 'Kein Name angegeben')}</strong> ${escapeHtml(call.person_birth_date)}
+                ${call.person_name_extra ? `<div class="call-name-extra">Weitere Namensangabe · ${escapeHtml(call.person_name_extra)}</div>` : ''}
+                <small>${escapeHtml(call.received_at_display)} · ${escapeHtml(call.category_label)}</small>
+                ${expanded ? `${patientMatches(call)}<p>${escapeHtml(call.body || '—')}</p>${createRecordings(call)}` : ''}
+                ${comments}
+            </div>`;
+        }).join('');
+    }
+
+    function newCallNotice(entry) {
+        return newMessages.has(entry.file)
+            ? `<div class="call-new">Neue Nachricht<button class="btn" type="button" data-ack-call="${escapeHtml(entry.file)}">Gesehen</button></div>` : '';
+    }
+
+    function createWorkItem(item) {
+        if (!item.calls) return createCard(item, 'left');
+        const file = escapeHtml(item.file);
+        const conflict = item.owners.length > 1;
+        const actions = conflict
+            ? `<button class="btn" data-action="set_status" data-status="in_bearbeitung" data-file="${file}">Alle übernehmen</button>`
+            : `<button class="btn" data-action="set_status" data-status="neu" data-file="${file}">Alle zurücksetzen</button>`;
+        return `<section class="call-group${item.urgent ? ' urgent' : ''}" data-group-key="${escapeHtml(item.callback_key)}">
+            <div class="call-group-head">
+                <strong>${item.calls.length} Anrufe</strong>
+                ${createPhoneActions(item.telephone_display, item.telephone_href, item.telephone_raw)}
+                ${nameWarning(item.calls)}
+                ${conflict ? `<span class="call-warning">In Bearbeitung bei ${escapeHtml(item.last_user)}</span>` : ''}
+            </div>
+            ${item.calls.map((call, index) => {
+                const foreign = conflict && (call.status === 'neu' || call.last_user !== currentUser());
+                return createCard(call, foreign ? 'readonly' : 'left', index + 1);
+            }).join('')}
+            <div class="actions">
+                ${actions}
+                <button class="btn btn-icon" type="button" title="Alle Anrufe drucken" data-print-card="${file}">🖨</button>
+                <button class="btn btn-icon" type="button" title="Alle Anrufe in die Zwischenablage" data-copy-card="${file}">📋</button>
+            </div>
+        </section>`;
+    }
+
+    function createCard(entry, area, callIndex = 0) {
         const classes = ['card'];
+        if (entry.calls) classes.push('call-summary');
         if (entry.deleted) {
             classes.push('status-trash');
         } else {
@@ -3758,14 +4139,18 @@ $isAdmin = tp_is_admin();
         return `
             <article class="${classes.join(' ')}" data-entry-file="${escapeHtml(entry.file || '')}"${area === 'middle' ? ' tabindex="0"' : ''}>
                 <div class="card-topline">
+                    ${callIndex ? `<span class="call-index">Anruf ${callIndex}</span>` : ''}
                     ${area === 'middle' || area === 'right' || area === 'trash' ? createSelectionControl(area, entry, false) : ''}
                     ${createCategoryTags(entry)}
                 </div>
-                ${createHeader(entry)}
+                ${area === 'left' || area === 'readonly' ? newCallNotice(entry) : ''}
+                ${entry.calls ? callBadges(entry) : ''}
+                ${createHeader(entry, callIndex > 0)}
                 ${createAnliegenBody(entry, area)}
                 ${area === 'left' ? createLeftExtras(entry) : createRecordings(entry) + createReceivedSmsHistory(entry)}
+                ${entry.calls ? callPreviews(entry) : ''}
                 ${deletedExtra}
-                ${createCardActions(entry, area)}
+                ${createCardActions(entry, area, callIndex > 0)}
             </article>`;
     }
 
@@ -3776,7 +4161,7 @@ $isAdmin = tp_is_admin();
     function tableActionButtons(entry, area) {
         const file = escapeHtml(entry.file || '');
         if (area === 'middle') {
-            return `<div class="table-actions table-actions-middle"><button class="btn ${entry.urgent ? 'btn-danger' : ''}" data-action="toggle_urgent" data-file="${file}">Dringend</button><button class="btn btn-primary" data-action="set_status" data-status="in_bearbeitung" data-file="${file}">Bearbeiten</button></div>`;
+            return `<div class="table-actions table-actions-middle"><button class="btn ${entry.urgent ? 'btn-danger' : ''}" data-action="toggle_urgent" data-file="${file}">Dringend</button><button class="btn btn-primary" data-action="set_status" data-status="in_bearbeitung" data-file="${file}">${entry.calls ? 'Alle bearbeiten' : 'Bearbeiten'}</button></div>`;
         }
         if (area === 'right') {
             return `<div class="table-actions"><button class="btn btn-primary" data-action="set_status" data-status="neu" data-file="${file}">Wiederherstellen</button><button class="btn btn-danger" data-action="soft_delete" data-file="${file}">Löschen</button></div>`;
@@ -3811,8 +4196,12 @@ $isAdmin = tp_is_admin();
                         <tr class="${rowClass}${urgentClass}" data-entry-file="${escapeHtml(entry.file)}">
                             <td>${createSelectionControl(area, entry, true)}</td>
                             <td>${createCategoryTags(entry, true)}</td>
-                            <td class="table-patient"><div class="table-name"><strong>${name}</strong>${birth}</div>${patientMatches(entry)}<div class="table-received">${escapeHtml(entry.received_at_display || '—')}</div>${t2medEnabled ? `<div class="table-phone">${createPhoneActions(entry.telephone_display, entry.telephone_href, entry.telephone_raw)}</div>` : ''}</td>
-                            <td><div class="table-preview${area === 'middle' || area === 'right' ? ' table-preview-clamped' : ''}" title="${escapeHtml(entry.body || '—')}">${escapeHtml(entry.body || '—')}</div>${createRecordings(entry)}${createReceivedSmsHistory(entry)}</td>
+                            <td class="table-patient"><div class="table-name"><strong>${name}</strong>${birth}</div>
+                                ${entry.person_name_extra ? `<div class="call-name-extra">Weitere Namensangabe · ${escapeHtml(entry.person_name_extra)}</div>` : ''}
+                                ${patientMatches(entry)}<div class="table-received">${escapeHtml(entry.received_at_display || '—')}</div>
+                                ${entry.status === 'in_bearbeitung' && entry.last_user ? `<div class="workplace-chip">bei ${escapeHtml(entry.last_user)}</div>` : ''}
+                                ${t2medEnabled || entry.calls ? `<div class="table-phone">${createPhoneActions(entry.telephone_display, entry.telephone_href, entry.telephone_raw)}</div>` : ''}</td>
+                            <td>${entry.calls ? callBadges(entry) : ''}<div class="table-preview${area === 'middle' || area === 'right' ? ' table-preview-clamped' : ''}" title="${escapeHtml(entry.body || '—')}">${escapeHtml(entry.body || '—')}</div>${createRecordings(entry)}${createReceivedSmsHistory(entry)}${entry.calls ? callPreviews(entry) : ''}</td>
                             ${hasDeletedCol ? `<td class="table-received">${escapeHtml(entry.deleted_at_display || '—')}</td>` : ''}
                             <td>${tableActionButtons(entry, area)}</td>
                         </tr>`;
@@ -3831,7 +4220,7 @@ $isAdmin = tp_is_admin();
     function nodeKey(node) {
         if (!node.dataset) return '';
         const d = node.dataset;
-        return d.entryFile || d.summaryKey || d.phoneId || d.callId || d.templateKey || d.recordingKey || '';
+        return d.entryFile || d.groupKey || d.previewFile || d.summaryKey || d.phoneId || d.callId || d.templateKey || d.recordingKey || '';
     }
 
     function syncChildren(parent, source) {
@@ -3886,6 +4275,13 @@ $isAdmin = tp_is_admin();
         if (!force && lastMarkup.get(parent) === html) return false;
         const template = document.createElement('template');
         template.innerHTML = html;
+        // Auch die rein informativen Anrufernummern der Telefonieansicht sind kopierbar.
+        if (parent.id === 'telephony-calls') {
+            for (const phone of template.content.querySelectorAll('.call-number')) {
+                const number = phone.textContent.trim().replace(/^\((.*)\)$/, '$1');
+                if (/^\+?[\d ()/-]*\d$/.test(number)) phone.insertAdjacentHTML('beforeend', phoneCopyButton(number));
+            }
+        }
         syncChildren(parent, template.content);
         lastMarkup.set(parent, html);
         return true;
@@ -3897,25 +4293,42 @@ $isAdmin = tp_is_admin();
         const neu = active.filter(e => e.status === 'neu').length;
         const bearbeitung = active.filter(e => e.status === 'in_bearbeitung').length;
         const abgeschlossen = active.filter(e => e.status === 'abgeschlossen').length;
-        const dringend = active.filter(e => e.urgent).length;
-        const phoneCounters = telephony?.summary() || [];
-        const summaryItems = [
-            ['neu', 'Neu', neu],
-            ['dringend', 'Dringend', dringend],
-            ['bearbeitung', 'In Bearbeitung', bearbeitung],
-            ['abgeschlossen', 'Abgeschlossen', abgeschlossen],
-            ['benutzer', 'Benutzer', currentUser() || '—'],
-            ['platz', 'Telefon', workplace],
-            ...phoneCounters,
-        ];
-        if (els.headerSummary) {
-            const chips = summaryItems.map((item) => {
-                const [key, label, value, hint] = item;
-                return `<span class="summary-chip${phoneCounters.includes(item) ? ' telephony-counter' : ''}" data-summary-key="${escapeHtml(key)}"${hint ? ` title="${escapeHtml(hint)}"` : ''}><span>${escapeHtml(label)}:</span> <strong>${escapeHtml(String(value))}</strong></span>`;
-            }).join('');
-            if (syncMarkup(els.headerSummary, chips)) updateHeaderSummaryVisibility();
+        const dringend = active.filter(e => e.urgent && e.status !== 'abgeschlossen').length;
+        const counters = new Map((telephony?.summary() || []).map(([key, , count, hint]) => [key, {count, hint}]));
+        // Fehlende Live-Werte sind unbekannt. Die festen Felder bleiben auch dann sichtbar.
+        const phoneCounters = [
+            ['heute', 'Anrufe heute'],
+            ['ivr', 'Aktuelle Anrufer'],
+            ['warte', 'Warteschleife'],
+        ].map(([key, label]) => [key, label, counters.get(key)?.count ?? '—', counters.get(key)?.hint]);
+        const chips = els.chips;
+        for (const [key, value, label] of [
+            ['platz', currentWorkplace(), workplace],
+            ['benutzer', currentUser(), currentUser() || '—'],
+        ]) {
+            const chip = chips[key];
+            setText(chip.querySelector('strong'), label);
+            chip.classList.toggle('is-set', Boolean(value));
+            chip.classList.toggle('is-alert', !value);
+            const title = value || (key === 'platz' ? 'Telefon fehlt' : 'Benutzer fehlt');
+            if (chip.title !== title) chip.title = title;
         }
+        els.topbar.classList.toggle('incomplete', !currentWorkplace() || !currentUser());
+        setText(chips.neu.querySelector('strong'), neu);
+        setText(chips.dringend.querySelector('strong'), dringend);
+        chips.dringend.classList.toggle('is-alert', dringend > 0);
+        for (const [key, , count, hint] of phoneCounters) {
+            setText(chips[key].querySelector('strong'), count);
+            const title = hint || (count === '—' ? 'Zählung nicht verfügbar' : '');
+            if (chips[key].title !== title) chips[key].title = title;
+        }
+        const today = counters.get('heute')?.count;
+        const level = today >= 50 ? String(Math.min(8, Math.floor(today / 50))) : '';
+        if (level && chips.heute.dataset.level !== level) chips.heute.dataset.level = level;
+        if (!level) delete chips.heute.dataset.level;
+
         if (els.menuStats) {
+            if (counters.has('ai')) phoneCounters.push(['ai', 'AI', counters.get('ai').count]);
             syncMarkup(els.menuStats, [
                 '<div class="menu-heading">Zähler</div>',
                 `<div class="menu-stat-line"><span>Neu</span><strong>${escapeHtml(String(neu))}</strong></div>`,
@@ -3950,20 +4363,26 @@ $isAdmin = tp_is_admin();
 
     function render(entries) {
         const transient = captureTransientState();
+        const previous = lastEntries;
         lastEntries = Array.isArray(entries) ? entries : [];
+        openItems = groupOpenCalls(lastEntries, previous);
         const user = currentUser();
-        const left = lastEntries.filter(entry => !entry.deleted && entry.status === 'in_bearbeitung' && user !== '' && entry.last_user === user).sort(sortLeft);
+        const left = openItems.filter(isMyWork).sort(sortLeft);
         const middle = areaEntries('middle');
         const right = areaEntries('right');
         const trash = areaEntries('trash');
 
-        syncMarkup(els.leftColumn, left.length ? left.map(entry => createCard(entry, 'left')).join('') : createEmpty(user ? 'Keine Vorgänge in Bearbeitung.' : 'Bitte zuerst einen Benutzer eintragen.'));
+        syncMarkup(els.leftColumn, left.length ? left.map(createWorkItem).join('') : createEmpty(user ? 'Keine Vorgänge in Bearbeitung.' : 'Bitte zuerst einen Benutzer eintragen.'));
         syncMarkup(els.middleBody, renderArea('middle', middle));
         syncMarkup(els.rightBody, renderArea('right', right));
         syncMarkup(els.trashBody, renderArea('trash', trash));
 
-        setText(els.countLeft, left.length);
-        setText(els.countMiddle, middle.length);
+        const notice = document.getElementById('call-notice');
+        notice.hidden = !newMessages.size;
+        setText(notice, newMessages.size === 1 ? '1 neue Nachricht ↓' : `${newMessages.size} neue Nachrichten ↓`);
+        const callCount = items => items.reduce((sum, item) => sum + (item.calls?.length || 1), 0);
+        setText(els.countLeft, callCount(left));
+        setText(els.countMiddle, callCount(middle));
         setText(els.countRight, right.length);
         setText(els.countTrash, trash.length);
 
@@ -3978,6 +4397,11 @@ $isAdmin = tp_is_admin();
 
     function buildCardText(entry) {
         if (!entry) return '';
+        if (entry.calls) {
+            return entry.calls.map((call, index) =>
+                `Anruf ${index + 1} von ${entry.calls.length}\n${buildCardText(call)}`
+            ).join('\n\n--------------------\n\n');
+        }
         const lines = [];
         if (entry.urgent) {
             lines.push('DRINGEND');
@@ -3985,6 +4409,7 @@ $isAdmin = tp_is_admin();
         }
         lines.push(`Kategorie: ${entry.category_label || '—'}`);
         lines.push(`Name: ${entry.person_name || '—'}`);
+        if (entry.person_name_extra) lines.push(`Weitere Namensangabe: ${entry.person_name_extra}`);
         if (entry.person_birth_date) lines.push(`Geburtsdatum: ${entry.person_birth_date}`);
         lines.push(`Telefon: ${entry.telephone_display || '—'}`);
         lines.push(`Eingang: ${entry.received_at_display || '—'}`);
@@ -4167,7 +4592,68 @@ $isAdmin = tp_is_admin();
         }
     }
 
+    async function postCallStatus(group, mode) {
+        const formData = new FormData();
+        formData.set('action', 'set_call_status');
+        formData.set('mode', mode);
+        formData.set('csrf', currentCsrf);
+        formData.set('workplace', currentWorkplace());
+        formData.set('benutzer', currentUser());
+        formData.set('calls', JSON.stringify(group.calls.map(call => ({
+            file: call.file, status: call.status, owner: call.status === 'in_bearbeitung' ? call.last_user : ''
+        }))));
+        try {
+            return await postForm(formData);
+        } catch (error) {
+            await refresh();
+            throw error;
+        }
+    }
+
     async function apiRequest(formData) {
+        const action = formData.get('action');
+        const file = formData.get('file');
+        let group = groupsByFile.get(file);
+        if (action === 'set_status' && formData.get('status') === 'abgeschlossen') {
+            const entry = getEntryByFile(file);
+            // Ein Folgeanruf kann zwischen dem letzten Abruf und „Fertig“ eintreffen.
+            // Vor dem Abschluss des letzten bearbeiteten Anrufs noch einmal abgleichen.
+            if (entry?.callback_key && entry.status === 'in_bearbeitung'
+                && !group?.calls.some(call => call.file !== file && call.status === 'in_bearbeitung')) {
+                const hadNotice = newMessages.has(file);
+                await refresh();
+                if (!isMyWork(getEntryByFile(file) || {}) || currentUser() !== formData.get('benutzer')) {
+                    throw new Error('Der Anruf ist nicht mehr in Ihrer Bearbeitung.');
+                }
+                if (!hadNotice && newMessages.has(file)) {
+                    throw new Error('Eine neue Nachricht ist eingetroffen. Bitte vor dem Abschluss lesen.');
+                }
+                group = groupsByFile.get(file);
+            }
+        }
+        if (group) {
+            const status = formData.get('status');
+            if (action === 'set_status' && status === 'in_bearbeitung') {
+                const others = group.owners.filter(name => name !== currentUser());
+                if (others.length && !window.confirm(`Alle ${group.calls.length} Anrufe übernehmen? In Bearbeitung bei ${others.join(', ')}.`)) {
+                    return {cancelled: true};
+                }
+                return postCallStatus(group, 'open');
+            }
+            if (action === 'set_status' && status === 'neu') return postCallStatus(group, 'reset');
+            // Neue Folgeanrufe erscheinen beim Abruf sofort, ohne Schreibzugriff.
+            // Bei der ersten Bearbeitung bzw. vor dem Abschluss des bisherigen
+            // Anrufs erhalten sie den regulären Bearbeitungsstatus.
+            if (isMyWork(group) && group.owners.length === 1
+                && (status === 'abgeschlossen' || getEntryByFile(file)?.status === 'neu')
+                && group.calls.some(call => call.status === 'neu')) {
+                await postCallStatus(group, 'continue');
+            }
+        }
+        return postForm(formData);
+    }
+
+    async function postForm(formData) {
         const response = await fetch(window.location.pathname, {
             method: 'POST',
             body: formData,
@@ -4297,8 +4783,16 @@ $isAdmin = tp_is_admin();
                 return;
             }
             if (area === 'middle' && command === 'delete') {
-                if (!window.confirm('Ausgewählte neue Einträge in den Papierkorb verschieben?')) return;
-                await runActionOnFiles(files, 'soft_delete');
+                if (files.some(file => groupsByFile.get(file)?.status === 'in_bearbeitung')) {
+                    showMessage('Eine ausgewählte Anrufgruppe ist in Bearbeitung und kann nicht gelöscht werden.', true);
+                    return;
+                }
+                const all = files.flatMap(file => groupsByFile.get(file)?.calls.map(call => call.file) || [file]);
+                const question = all.length > files.length
+                    ? `Alle ${all.length} ausgewählten Anrufe einschließlich der gruppierten Einzelkarten in den Papierkorb verschieben?`
+                    : 'Ausgewählte neue Einträge in den Papierkorb verschieben?';
+                if (!window.confirm(question)) return;
+                await runActionOnFiles(all, 'soft_delete');
                 selected.middle.clear();
                 return;
             }
@@ -4360,17 +4854,18 @@ $isAdmin = tp_is_admin();
     }
 
     async function copyText(text) {
-        if (!text) return;
+        if (!text) return false;
         try {
             if (navigator.clipboard && window.isSecureContext) {
                 await navigator.clipboard.writeText(text);
-                return;
+                return true;
             }
         } catch (error) {
             // fallback unten
         }
+        const previousFocus = document.activeElement;
+        const textarea = document.createElement('textarea');
         try {
-            const textarea = document.createElement('textarea');
             textarea.value = text;
             textarea.setAttribute('readonly', 'readonly');
             textarea.style.position = 'fixed';
@@ -4379,11 +4874,27 @@ $isAdmin = tp_is_admin();
             document.body.appendChild(textarea);
             textarea.focus();
             textarea.select();
-            document.execCommand('copy');
-            document.body.removeChild(textarea);
+            return document.execCommand('copy');
         } catch (error) {
-            // bewusst ohne sichtbare Zusatzmeldung
+            return false;
+        } finally {
+            textarea.remove();
+            previousFocus?.focus({preventScroll:true});
         }
+    }
+
+    const phoneCopyTimers = new WeakMap();
+    async function copyPhone(button) {
+        const number = button.dataset.copyPhone;
+        const copied = await copyText(number);
+        if (!button.isConnected || button.dataset.copyPhone !== number) return;
+        window.clearTimeout(phoneCopyTimers.get(button));
+        button.classList.toggle('is-copied', copied);
+        if (!copied) {
+            showMessage('Die Nummer konnte nicht kopiert werden.', true);
+            return;
+        }
+        phoneCopyTimers.set(button, window.setTimeout(() => button.classList.remove('is-copied'), 2000));
     }
 
     async function createBookmarkLink() {
@@ -4409,6 +4920,28 @@ $isAdmin = tp_is_admin();
     }
 
     document.addEventListener('click', event => {
+        const expand = event.target.closest('[data-expand-calls]');
+        if (expand) {
+            const key = expand.dataset.expandCalls;
+            if (expandedCalls.has(key)) expandedCalls.delete(key);
+            else expandedCalls.add(key);
+            render(lastEntries);
+            return;
+        }
+        if (event.target.closest('#call-notice')) {
+            const target = els.leftColumn.querySelector('[data-ack-call]');
+            target?.closest('.card').scrollIntoView({block:'start'});
+            target?.focus({preventScroll:true});
+            return;
+        }
+        const ack = event.target.closest('[data-ack-call]');
+        if (ack) {
+            newMessages.delete(ack.dataset.ackCall);
+            render(lastEntries);
+            return;
+        }
+        const copyPhoneButton = event.target.closest('[data-copy-phone]');
+        if (copyPhoneButton) { copyPhone(copyPhoneButton); return; }
         const patient = event.target.closest('[data-patient]');
         if (patient) { telephony?.cardAction('patient', {number:patient.dataset.number, patient_number:Number(patient.dataset.patient)}); return; }
         const dial = event.target.closest('[data-workplace-dial]');
@@ -4502,14 +5035,16 @@ $isAdmin = tp_is_admin();
         const printButton = event.target.closest('[data-print-card]');
         if (printButton) {
             event.preventDefault();
-            const entry = getEntryByFile(printButton.getAttribute('data-print-card') || '');
+            const file = printButton.dataset.printCard;
+            const entry = groupsByFile.get(file) || getEntryByFile(file);
             if (entry) printCard(entry);
             return;
         }
         const copyCardButton = event.target.closest('[data-copy-card]');
         if (copyCardButton) {
             event.preventDefault();
-            const entry = getEntryByFile(copyCardButton.getAttribute('data-copy-card') || '');
+            const file = copyCardButton.dataset.copyCard;
+            const entry = groupsByFile.get(file) || getEntryByFile(file);
             if (entry) copyCard(entry);
             return;
         }
@@ -4652,7 +5187,6 @@ $isAdmin = tp_is_admin();
             setMenuOpen(false);
         }
     });
-    window.addEventListener('resize', updateHeaderSummaryVisibility);
 
     document.addEventListener('pointerdown', ensureAudioContext, { once: true });
     if (patientToggle) {
@@ -4712,7 +5246,9 @@ $isAdmin = tp_is_admin();
         const phones = new URLSearchParams(location.search).getAll('arbeitsplatz');
         const bookmarkPhone = pairedTelephony && workplaceActions && directVisit && window.top === window &&
             phones.length === 1 && /^\d{1,12}$/.test(phones[0]) ? phones[0] : '';
-        telephony = new window.KienzlefonTelephony(telephonyToggle, document.getElementById('telephony-panel'),
+        const panel = document.getElementById('telephony-panel');
+        setupExtensionPin(panel);
+        telephony = new window.KienzlefonTelephony(telephonyToggle, panel,
             currentWorkplace, () => { showPhoneChoices(); renderStats(lastEntries); }, showMessage, patientButtons, syncMarkup, bookmarkPhone);
         telephony.restart();
         if (workplaceActions && !telephonyToggle.checked && localStorage.getItem('kienzlefon_telephony_enabled') === '0') {
@@ -4721,6 +5257,7 @@ $isAdmin = tp_is_admin();
     } else if (telephonyToggle) {
         telephonyToggle.disabled = true;
     }
+    renderStats(lastEntries);
     refresh();
     window.setInterval(() => refresh(true), <?= (int)TELEPRAXIS_POLL_INTERVAL_MS ?>);
 })();
